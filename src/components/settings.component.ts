@@ -76,6 +76,12 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
           <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region" placeholder="us-east-1" (ngModelChange)="autoSave()">
         </div>
       </div>
+      <div class="form-group row" *ngIf="!isCompatible()">
+        <div class="col-6">
+          <label>Region</label>
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region" [placeholder]="regionPlaceholder()" (ngModelChange)="autoSave()">
+        </div>
+      </div>
       <div class="form-group row">
         <div class="col-6">
           <label>Bucket</label>
@@ -84,12 +90,6 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         <div class="col-6">
           <label>Prefix</label>
           <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.prefix" placeholder="tabby-config-roam/" (ngModelChange)="autoSave()">
-        </div>
-      </div>
-      <div class="form-group row" *ngIf="!isCompatible()">
-        <div class="col-6">
-          <label>Region</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region" [placeholder]="regionPlaceholder()" (ngModelChange)="autoSave()">
         </div>
       </div>
 
