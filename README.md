@@ -65,14 +65,21 @@ npm run build
 ### First device
 
 1. Open Tabby → Settings → **Config Roam**
-2. Fill in the S3 settings (Region, Bucket, Prefix, Access Key, Secret) — they save as you type; **Test Connection** checks access
+2. Fill in the S3 settings (Bucket, Prefix, Region) and choose the credentials — they save as you type; **Test Connection** checks access
 3. Optionally set a passphrase under **Encryption** → **Save Passphrase**, so the cloud copy is encrypted from the first upload
 4. Tick **Enable Roaming** — this device's config is uploaded as the cloud config
+
+### Credentials
+
+- **Access keys** — an access key ID and secret stored in this device's Tabby config
+- **AWS profile** — a profile from `~/.aws/config` / `~/.aws/credentials`, resolved by the AWS SDK: IAM Identity Center (SSO; run `aws sso login --profile <name>` first), `credential_process` such as [IAM Roles Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html)'s `aws_signing_helper`, assume-role or static keys. Temporary credentials refresh automatically. Use an absolute path in `credential_process`: Tabby may not see your shell `PATH`. An empty Region takes the profile's region
+
+The identity needs `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on `arn:aws:s3:::<bucket>/<prefix>*`.
 
 ### Another device
 
 - **Import**: on the first device use **MAINTENANCE** → **Export Config**, then **Import Config** on the new one; roaming starts right away
-- **Manual**: fill in the *same* bucket and prefix, tick **Enable Roaming**, and if the cloud config is encrypted enter its passphrase and click **Unlock**
+- **Manual**: fill in the *same* bucket and prefix and this device's credentials, tick **Enable Roaming**, and if the cloud config is encrypted enter its passphrase and click **Unlock**
 
 Joining takes the cloud value for every setting both sides have; settings only on the new device are added to the cloud.
 
@@ -82,7 +89,7 @@ Joining takes the cloud value for every setting both sides have; settings only o
 
 ### Maintenance
 
-- **Export / Import Config** — move plugin settings (S3 credentials, passphrase, categories) between devices
+- **Export / Import Config** — move plugin settings (S3 settings and credentials or profile name, passphrase, categories) between devices; a profile must exist on the importing device
 - **Clear Cloud Data** — delete this plugin's files under the prefix and turn roaming off on this device
 - **Check for Update** — compare with the latest version on npm
 

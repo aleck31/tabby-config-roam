@@ -4,6 +4,7 @@ import { debounceTime } from 'rxjs/operators'
 import * as os from 'os'
 import * as yaml from 'js-yaml'
 import { S3Adapter } from './adapters/s3.adapter'
+import { listProfiles } from './aws-profiles'
 import { RoamEngine, RoamState, StateStore } from './engine'
 
 export interface LogEntry {
@@ -62,7 +63,7 @@ export class RoamService {
 
   isConfigured(): boolean {
     const s3 = this.roam.s3
-    return !!(s3.bucket && s3.accessKeyId && s3.secretAccessKey)
+    return !!s3.bucket && (s3.auth === 'profile' ? !!s3.profile : !!(s3.accessKeyId && s3.secretAccessKey))
   }
 
   intervalSeconds(): number {
@@ -102,7 +103,7 @@ export class RoamService {
   }
 
   async testConnection(): Promise<{ success: boolean; message: string }> {
-    if (!this.isConfigured()) return { success: false, message: 'Fill in bucket, access key and secret key first.' }
+    if (!this.isConfigured()) return { success: false, message: 'Fill in the bucket and credentials first.' }
     try {
       await this.createStore().test()
       return { success: true, message: 'Connection works: write and read verified.' }
@@ -140,17 +141,19 @@ export class RoamService {
   /** Settings that require a new engine (storage, credentials) or timer when they change. */
   private fingerprintOf(): string {
     const s3 = this.roam.s3
-    return JSON.stringify([s3.region, s3.bucket, s3.prefix, s3.accessKeyId, s3.secretAccessKey, s3.endpoint, this.intervalSeconds()])
+    return JSON.stringify([s3.region, s3.bucket, s3.prefix, s3.auth, s3.profile, s3.accessKeyId, s3.secretAccessKey, s3.endpoint, this.intervalSeconds()])
   }
 
   private createStore(): S3Adapter {
     const s3 = this.roam.s3
+    const byProfile = s3.auth === 'profile'
     return new S3Adapter({
-      region: s3.region,
+      region: s3.region || (byProfile ? listProfiles().find(p => p.name === s3.profile)?.region : '') || '',
       bucket: s3.bucket,
       prefix: s3.prefix,
-      accessKeyId: s3.accessKeyId,
-      secretAccessKey: s3.secretAccessKey,
+      auth: byProfile
+        ? { type: 'profile', profile: s3.profile }
+        : { type: 'keys', accessKeyId: s3.accessKeyId, secretAccessKey: s3.secretAccessKey },
       endpoint: s3.endpoint || undefined,
     })
   }

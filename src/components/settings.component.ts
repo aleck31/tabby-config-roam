@@ -2,6 +2,7 @@ import { Component } from '@angular/core'
 import { ConfigService } from 'tabby-core'
 import { RoamService, MIN_INTERVAL_SECONDS } from '../roam.service'
 import { SYNC_CATEGORIES, DEVICE_ONLY_FIELDS } from '../categories'
+import { AwsProfile, listProfiles } from '../aws-profiles'
 
 declare const PLUGIN_VERSION: string
 
@@ -57,18 +58,8 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
       <h5>S3 Storage</h5>
       <div class="form-group row">
         <div class="col-6">
-          <label>Region</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region" placeholder="ap-southeast-1" (ngModelChange)="autoSave()">
-        </div>
-        <div class="col-6">
           <label>Bucket</label>
           <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.bucket" placeholder="my-tabby-config" (ngModelChange)="autoSave()">
-        </div>
-      </div>
-      <div class="form-group row">
-        <div class="col-6">
-          <label>Access Key ID</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.accessKeyId" (ngModelChange)="autoSave()">
         </div>
         <div class="col-6">
           <label>Prefix</label>
@@ -76,6 +67,26 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         </div>
       </div>
       <div class="form-group row">
+        <div class="col-6">
+          <label>Region</label>
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region" [placeholder]="regionPlaceholder()" (ngModelChange)="autoSave()">
+        </div>
+        <div class="col-6">
+          <label>Custom Endpoint <small class="text-muted">(optional)</small></label>
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.endpoint" placeholder="https://s3.example.com" (ngModelChange)="autoSave()">
+        </div>
+      </div>
+
+      <label>Credentials</label>
+      <div class="form-group d-flex align-items-center" style="gap: 1rem;">
+        <label class="mb-0"><input type="radio" name="roam-auth" value="keys" [(ngModel)]="config.store.configRoam.s3.auth" (ngModelChange)="autoSave()"> Access keys</label>
+        <label class="mb-0"><input type="radio" name="roam-auth" value="profile" [(ngModel)]="config.store.configRoam.s3.auth" (ngModelChange)="onAuthChange()"> AWS profile</label>
+      </div>
+      <div class="form-group row" *ngIf="config.store.configRoam.s3.auth !== 'profile'">
+        <div class="col-6">
+          <label>Access Key ID</label>
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.accessKeyId" (ngModelChange)="autoSave()">
+        </div>
         <div class="col-6">
           <label>Secret Access Key</label>
           <div class="input-group">
@@ -86,10 +97,21 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
             </button>
           </div>
         </div>
-        <div class="col-6">
-          <label>Custom Endpoint <small class="text-muted">(optional)</small></label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.endpoint" placeholder="https://s3.example.com" (ngModelChange)="autoSave()">
+      </div>
+      <div *ngIf="config.store.configRoam.s3.auth === 'profile'">
+        <div class="form-group row">
+          <div class="col-6">
+            <label>Profile</label>
+            <div class="input-group">
+              <select class="form-control" [(ngModel)]="config.store.configRoam.s3.profile" (ngModelChange)="autoSave()">
+                <option value="" disabled>{{ profiles.length ? 'Choose a profile' : 'No profiles in ~/.aws' }}</option>
+                <option *ngFor="let p of profileOptions()" [value]="p.name">{{ p.name }} — {{ p.kind }}</option>
+              </select>
+              <button type="button" class="btn btn-secondary" (click)="loadProfiles()" title="Reload profiles"><i class="fas fa-fw fa-sync"></i></button>
+            </div>
+          </div>
         </div>
+        <small class="text-muted d-block mb-2">From ~/.aws/config and ~/.aws/credentials. Works with SSO (run <code>aws sso login</code> first), credential_process such as IAM Roles Anywhere, assume-role and access keys.</small>
       </div>
       <div class="form-group">
         <button class="btn btn-info" (click)="doTest()" [disabled]="testing">{{ testing ? 'Testing...' : 'Test Connection' }}</button>
@@ -208,12 +230,38 @@ export class SyncSettingsComponent {
   importResult: Result = null
   clearingCloud = false
   clearResult: Result = null
+  profiles: AwsProfile[] = []
   private savedTimer: any = null
 
   constructor(
     public config: ConfigService,
     public roam: RoamService,
-  ) {}
+  ) {
+    this.loadProfiles()
+  }
+
+  loadProfiles(): void {
+    this.profiles = listProfiles()
+  }
+
+  /** Found profiles, plus the saved one if it is missing on this device (e.g. after an import). */
+  profileOptions(): AwsProfile[] {
+    const saved = this.config.store.configRoam.s3.profile
+    return saved && !this.profiles.some(p => p.name === saved)
+      ? [...this.profiles, { name: saved, kind: 'not found on this device' }]
+      : this.profiles
+  }
+
+  regionPlaceholder(): string {
+    const s3 = this.config.store.configRoam.s3
+    const fromProfile = s3.auth === 'profile' ? this.profiles.find(p => p.name === s3.profile)?.region : undefined
+    return fromProfile ? `${fromProfile} (from profile)` : 'us-east-1'
+  }
+
+  onAuthChange(): void {
+    this.loadProfiles()
+    this.autoSave()
+  }
 
   statusView(): { color: string; title: string; detail: string } {
     const e = this.roam.engine

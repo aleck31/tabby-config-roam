@@ -18,6 +18,9 @@ export class SyncConfigProvider extends ConfigProvider {
         region: '',
         bucket: '',
         prefix: 'tabby-config-roam/',
+        /** 'keys' (access key pair below) or 'profile' (shared AWS config profile) */
+        auth: 'keys',
+        profile: '',
         accessKeyId: '',
         secretAccessKey: '',
         endpoint: '',
