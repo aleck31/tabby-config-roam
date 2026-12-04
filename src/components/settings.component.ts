@@ -254,12 +254,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
 
     <!-- LOGS -->
     <div *ngIf="activeTab === 'logs'">
-      <div class="form-group d-flex align-items-center" style="gap: 0.5rem;">
-        <span [style.background]="statusView().color" style="width: 9px; height: 9px; border-radius: 50%; flex: none;"></span>
-        <strong>{{ statusView().title }}</strong>
-        <small *ngIf="statusView().detail" class="text-muted">· {{ statusView().detail }}</small>
-      </div>
-      <div class="d-flex align-items-center justify-content-between mt-3">
+      <div class="d-flex align-items-center justify-content-between">
         <h5 class="mb-0">Activity</h5>
         <button class="btn btn-secondary" (click)="roam.clearLog()" [disabled]="!roam.logs.length">Clear Log</button>
       </div>
@@ -358,8 +353,8 @@ export class SyncSettingsComponent {
     if (!this.config.store.configRoam.enabled || !e) return { color: '#6b7080', title: 'Roaming is off', detail: 'This device uses its local config only.' }
     switch (e.status) {
       case 'synced': {
-        const change = e.lastChange ? ` · last change by ${e.lastChange.updatedBy} at ${new Date(e.lastChange.updatedAt).toLocaleString()}` : ''
-        return { color: '#3fb950', title: 'Up to date', detail: `Checked ${e.lastCheckedAt?.toLocaleTimeString()}${change}` }
+        const change = e.lastChange ? ` · cloud last changed by ${e.lastChange.updatedBy} at ${this.logTime(e.lastChange.updatedAt)}` : ''
+        return { color: '#3fb950', title: 'In sync', detail: `Last checked ${e.lastCheckedAt?.toLocaleTimeString()}${change}` }
       }
       case 'offline':
         return { color: '#e06c70', title: e.pending ? `Offline · ${e.pending} change(s) waiting` : 'Offline', detail: `${e.message} · retrying every ${this.roam.intervalSeconds()} s` }
