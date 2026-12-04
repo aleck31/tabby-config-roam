@@ -3,6 +3,7 @@ import { ConfigService } from 'tabby-core'
 import { RoamService, MIN_INTERVAL_SECONDS } from '../roam.service'
 import { SYNC_CATEGORIES, DEVICE_ONLY_FIELDS } from '../categories'
 import { AwsProfile, listProfiles } from '../aws-profiles'
+import { STORAGE_PROVIDERS } from '../providers'
 
 declare const PLUGIN_VERSION: string
 
@@ -17,7 +18,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         <h3 class="mb-0">Config Roam</h3>
         <small *ngIf="autoSaved" class="text-success">✓ Saved</small>
       </div>
-      <small class="text-muted">Your Tabby config lives in your S3 bucket; every device reads and writes it there.</small>
+      <small class="text-muted">Your Tabby config lives in your cloud storage; every device reads and writes it there.</small>
     </div>
 
     <ul class="nav nav-tabs mb-3">
@@ -55,7 +56,26 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         When on, this device takes its config from the cloud and writes every change back. The first time, cloud settings replace this device's; settings that exist only here are added to the cloud.
       </small>
 
-      <h5>S3 Storage</h5>
+      <h5>Storage Provider</h5>
+      <div class="form-group row">
+        <div class="col-6">
+          <select class="form-control" [(ngModel)]="config.store.configRoam.adapter" (ngModelChange)="autoSave()">
+            <option *ngFor="let p of providers" [value]="p.id" [disabled]="p.comingSoon">{{ p.label }}{{ p.comingSoon ? ' — coming soon' : '' }}</option>
+          </select>
+        </div>
+      </div>
+
+      <ng-container *ngIf="isS3Provider()">
+      <div class="form-group row" *ngIf="isCompatible()">
+        <div class="col-6">
+          <label>Endpoint</label>
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.endpoint" placeholder="https://<account-id>.r2.cloudflarestorage.com" (ngModelChange)="autoSave()">
+        </div>
+        <div class="col-6">
+          <label>Region <small class="text-muted">(optional)</small></label>
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region" placeholder="us-east-1" (ngModelChange)="autoSave()">
+        </div>
+      </div>
       <div class="form-group row">
         <div class="col-6">
           <label>Bucket</label>
@@ -66,23 +86,21 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
           <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.prefix" placeholder="tabby-config-roam/" (ngModelChange)="autoSave()">
         </div>
       </div>
-      <div class="form-group row">
+      <div class="form-group row" *ngIf="!isCompatible()">
         <div class="col-6">
           <label>Region</label>
           <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region" [placeholder]="regionPlaceholder()" (ngModelChange)="autoSave()">
         </div>
-        <div class="col-6">
-          <label>Custom Endpoint <small class="text-muted">(optional)</small></label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.endpoint" placeholder="https://s3.example.com" (ngModelChange)="autoSave()">
-        </div>
       </div>
 
-      <label>Credentials</label>
-      <div class="form-group d-flex align-items-center" style="gap: 1rem;">
-        <label class="mb-0"><input type="radio" name="roam-auth" value="keys" [(ngModel)]="config.store.configRoam.s3.auth" (ngModelChange)="autoSave()"> Access keys</label>
-        <label class="mb-0"><input type="radio" name="roam-auth" value="profile" [(ngModel)]="config.store.configRoam.s3.auth" (ngModelChange)="onAuthChange()"> AWS profile</label>
-      </div>
-      <div class="form-group row" *ngIf="config.store.configRoam.s3.auth !== 'profile'">
+      <ng-container *ngIf="!isCompatible()">
+        <label class="mt-2">Credentials</label>
+        <div class="form-group d-flex align-items-center" style="gap: 1rem;">
+          <label class="mb-0"><input type="radio" name="roam-auth" value="keys" [(ngModel)]="config.store.configRoam.s3.auth" (ngModelChange)="autoSave()"> Access keys</label>
+          <label class="mb-0"><input type="radio" name="roam-auth" value="profile" [(ngModel)]="config.store.configRoam.s3.auth" (ngModelChange)="onAuthChange()"> AWS profile</label>
+        </div>
+      </ng-container>
+      <div class="form-group row" *ngIf="isCompatible() || config.store.configRoam.s3.auth !== 'profile'">
         <div class="col-6">
           <label>Access Key ID</label>
           <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.accessKeyId" (ngModelChange)="autoSave()">
@@ -98,7 +116,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
           </div>
         </div>
       </div>
-      <div *ngIf="config.store.configRoam.s3.auth === 'profile'">
+      <div *ngIf="!isCompatible() && config.store.configRoam.s3.auth === 'profile'">
         <div class="form-group row">
           <div class="col-6">
             <label>Profile</label>
@@ -113,10 +131,12 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         </div>
         <small class="text-muted d-block mb-2">From ~/.aws/config and ~/.aws/credentials. Works with SSO (run <code>aws sso login</code> first), credential_process such as IAM Roles Anywhere, assume-role and access keys.</small>
       </div>
+      <small *ngIf="isCompatible()" class="text-muted d-block mb-2">Safe concurrent edits need a store with conditional writes (If-Match), such as MinIO or Cloudflare R2; without them, simultaneous edits on two devices fall back to last-writer-wins.</small>
       <div class="form-group">
         <button class="btn btn-info" (click)="doTest()" [disabled]="testing">{{ testing ? 'Testing...' : 'Test Connection' }}</button>
         <span *ngIf="testResult" class="ms-2" [class.text-success]="testResult.success" [class.text-danger]="!testResult.success">{{ testResult.message }}</span>
       </div>
+      </ng-container>
 
       <hr>
       <h5>Encryption</h5>
@@ -128,7 +148,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         <div *ngSwitchCase="'checking'" class="form-group"><small class="text-muted">Checking the cloud config…</small></div>
         <div *ngSwitchCase="'locked'" class="form-group"><small class="text-warning">🔐 The cloud config is encrypted. Enter its passphrase to roam on this device.</small></div>
         <div *ngSwitchCase="'encrypted'" class="form-group"><small class="text-success">🔒 The cloud config is encrypted with your passphrase.</small></div>
-        <div *ngSwitchCase="'plain'" class="form-group"><small class="text-warning">🔓 The cloud config is not encrypted: anyone who can read the bucket can read it.</small></div>
+        <div *ngSwitchCase="'plain'" class="form-group"><small class="text-warning">🔓 The cloud config is not encrypted: anyone with access to the storage can read it.</small></div>
       </ng-container>
 
       <div class="form-group row" *ngIf="encryptionMode() !== 'checking'">
@@ -237,6 +257,7 @@ export class SyncSettingsComponent {
   clearingCloud = false
   clearResult: Result = null
   profiles: AwsProfile[] = []
+  providers = STORAGE_PROVIDERS
   private savedTimer: any = null
 
   constructor(
@@ -264,6 +285,14 @@ export class SyncSettingsComponent {
     return fromProfile ? `${fromProfile} (from profile)` : 'us-east-1'
   }
 
+  isS3Provider(): boolean {
+    return ['s3', 's3-compatible'].includes(this.config.store.configRoam.adapter)
+  }
+
+  isCompatible(): boolean {
+    return this.config.store.configRoam.adapter === 's3-compatible'
+  }
+
   onAuthChange(): void {
     this.loadProfiles()
     this.autoSave()
@@ -271,7 +300,7 @@ export class SyncSettingsComponent {
 
   statusView(): { color: string; title: string; detail: string } {
     const e = this.roam.engine
-    if (!this.roam.isConfigured()) return { color: '#6b7080', title: 'Not set up', detail: 'Fill in the S3 storage settings below, then enable roaming.' }
+    if (!this.roam.isConfigured()) return { color: '#6b7080', title: 'Not set up', detail: 'Fill in the storage settings below, then enable roaming.' }
     if (!this.config.store.configRoam.enabled || !e) return { color: '#6b7080', title: 'Roaming is off', detail: 'This device uses its local config only.' }
     switch (e.status) {
       case 'synced': {
@@ -423,6 +452,7 @@ export class SyncSettingsComponent {
           if (imported.s3 && typeof imported.s3 === 'object') Object.assign(target.s3, imported.s3)
           if (imported.categories && typeof imported.categories === 'object') Object.assign(target.categories, imported.categories)
           await this.config.save()
+          this.roam.normalizeProvider()
           if (target.enabled) this.roam.start()
           else this.roam.stop()
           this.importResult = { success: true, message: target.enabled ? 'Imported. Roaming started.' : 'Imported.' }

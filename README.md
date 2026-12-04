@@ -11,7 +11,7 @@ Roam your [Tabby](https://github.com/Eugeny/tabby) config across devices via clo
 - **Safe concurrent writes** — compare-and-swap on the object ETag, so two devices never overwrite each other blindly
 - **AES-256-GCM encryption** — optional passphrase, PBKDF2-SHA256 key derivation (600,000 iterations)
 - **Per-device categories** — choose what roams on each device: profiles, vault, appearance, SSH, app settings
-- **S3 compatible** — AWS S3, MinIO, Cloudflare R2 and other stores that support conditional writes
+- **Storage providers** — Amazon S3 and S3-compatible stores (MinIO, Cloudflare R2, …); Google Drive, OneDrive, Dropbox and WebDAV are planned
 
 ## Roamed Categories
 
@@ -25,7 +25,7 @@ Roam your [Tabby](https://github.com/Eugeny/tabby) config across devices via clo
 
 A category turned off on a device stays local there: it is neither taken from nor sent to the cloud, and other devices keep roaming it. Electron flags, hacks and this plugin's own settings never roam.
 
-## S3 File Structure
+## Cloud File Structure
 
 ```
 <prefix>/
@@ -65,11 +65,13 @@ npm run build
 ### First device
 
 1. Open Tabby → Settings → **Config Roam**
-2. Fill in the S3 settings (Bucket, Prefix, Region) and choose the credentials — they save as you type; **Test Connection** checks access
+2. Choose the **Storage Provider**, fill in its settings (Bucket, Prefix, Region, credentials; Endpoint for S3-compatible) — they save as you type; **Test Connection** checks access
 3. Optionally set a passphrase under **Encryption** → **Save Passphrase**, so the cloud copy is encrypted from the first upload
 4. Tick **Enable Roaming** — this device's config is uploaded as the cloud config
 
 ### Credentials
+
+Amazon S3 takes either; S3-compatible stores use access keys.
 
 - **Access keys** — an access key ID and secret stored in this device's Tabby config
 - **AWS profile** — a profile from `~/.aws/config` / `~/.aws/credentials`, resolved by the AWS SDK: IAM Identity Center (SSO; run `aws sso login --profile <name>` first), `credential_process` such as [IAM Roles Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html)'s `aws_signing_helper`, assume-role or static keys. Temporary credentials refresh automatically. Use an absolute path in `credential_process`: Tabby may not see your shell `PATH`. An empty Region takes the profile's region
@@ -112,7 +114,7 @@ The cloud holds one document, `config.json`. Each device remembers the last stat
 
 ## S3-Compatible Services
 
-Set the **Custom Endpoint** field:
+Choose **S3-compatible** as the Storage Provider and set the **Endpoint**:
 
 | Service | Endpoint |
 |---------|----------|

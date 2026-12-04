@@ -52,6 +52,7 @@ export class RoamService {
     private notifications: NotificationsService,
   ) {
     this.config.ready$.subscribe(() => {
+      this.normalizeProvider()
       if (this.roam.enabled) this.start()
     })
     this.config.changed$.pipe(debounceTime(2000)).subscribe(() => this.onConfigChanged())
@@ -61,9 +62,22 @@ export class RoamService {
     return this.config.store.configRoam
   }
 
+  /** Settings from before the provider choice kept a custom endpoint under Amazon S3. */
+  normalizeProvider(): void {
+    if (this.roam.adapter === 's3' && this.roam.s3.endpoint) {
+      this.roam.adapter = 's3-compatible'
+      this.config.save()
+    }
+  }
+
   isConfigured(): boolean {
     const s3 = this.roam.s3
-    return !!s3.bucket && (s3.auth === 'profile' ? !!s3.profile : !!(s3.accessKeyId && s3.secretAccessKey))
+    const keys = !!(s3.accessKeyId && s3.secretAccessKey)
+    switch (this.roam.adapter) {
+      case 's3': return !!s3.bucket && (s3.auth === 'profile' ? !!s3.profile : keys)
+      case 's3-compatible': return !!(s3.bucket && s3.endpoint) && keys
+      default: return false
+    }
   }
 
   intervalSeconds(): number {
@@ -76,7 +90,7 @@ export class RoamService {
     if (!this.isConfigured()) return
     const s3 = this.roam.s3
     this.fingerprint = this.fingerprintOf()
-    const scope = [s3.endpoint || 'aws', s3.bucket, s3.prefix].join('|')
+    const scope = [this.roam.adapter === 's3-compatible' ? s3.endpoint : 'aws', s3.bucket, s3.prefix].join('|')
     this.engine = new RoamEngine(this.createStore(), new LocalStorageState(`tabby-config-roam:state:${scope}`), {
       hostname: this.hostname,
       readLocal: () => (yaml.load(this.config.readRaw()) as Record<string, any>) ?? {},
@@ -103,7 +117,7 @@ export class RoamService {
   }
 
   async testConnection(): Promise<{ success: boolean; message: string }> {
-    if (!this.isConfigured()) return { success: false, message: 'Fill in the bucket and credentials first.' }
+    if (!this.isConfigured()) return { success: false, message: 'Fill in the storage settings and credentials first.' }
     try {
       await this.createStore().test()
       return { success: true, message: 'Connection works: write and read verified.' }
@@ -141,12 +155,13 @@ export class RoamService {
   /** Settings that require a new engine (storage, credentials) or timer when they change. */
   private fingerprintOf(): string {
     const s3 = this.roam.s3
-    return JSON.stringify([s3.region, s3.bucket, s3.prefix, s3.auth, s3.profile, s3.accessKeyId, s3.secretAccessKey, s3.endpoint, this.intervalSeconds()])
+    return JSON.stringify([this.roam.adapter, s3.region, s3.bucket, s3.prefix, s3.auth, s3.profile, s3.accessKeyId, s3.secretAccessKey, s3.endpoint, this.intervalSeconds()])
   }
 
   private createStore(): S3Adapter {
     const s3 = this.roam.s3
-    const byProfile = s3.auth === 'profile'
+    const compatible = this.roam.adapter === 's3-compatible'
+    const byProfile = !compatible && s3.auth === 'profile'
     return new S3Adapter({
       region: s3.region || (byProfile ? listProfiles().find(p => p.name === s3.profile)?.region : '') || '',
       bucket: s3.bucket,
@@ -154,7 +169,7 @@ export class RoamService {
       auth: byProfile
         ? { type: 'profile', profile: s3.profile }
         : { type: 'keys', accessKeyId: s3.accessKeyId, secretAccessKey: s3.secretAccessKey },
-      endpoint: s3.endpoint || undefined,
+      endpoint: compatible ? s3.endpoint || undefined : undefined,
     })
   }
 

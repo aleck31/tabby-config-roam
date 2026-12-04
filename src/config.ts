@@ -4,6 +4,7 @@ export class SyncConfigProvider extends ConfigProvider {
   defaults = {
     configRoam: {
       enabled: false,
+      /** Storage provider id from providers.ts */
       adapter: 's3',
       syncIntervalSeconds: 30,
       encryptionPassphrase: '',
