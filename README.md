@@ -35,7 +35,8 @@ Hotkeys, terminal font, default profile and local shell profiles are kept **per 
 
 ```
 <prefix>/
-└── config.json   ← the roamed config (encrypted when a passphrase is set)
+├── config.json   ← the roamed config (encrypted when a passphrase is set)
+└── README.txt    ← what this folder is; written once when the cloud config is created
 ```
 
 ## Install

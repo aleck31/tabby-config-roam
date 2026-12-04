@@ -19,6 +19,8 @@ export interface RoamStore {
   get(ifNoneMatch?: string): Promise<GetResult>
   /** Returns the new ETag; throws PreconditionFailed when the condition does not hold. */
   put(body: Buffer, condition: PutCondition): Promise<string>
+  /** Explains the folder to people browsing the storage; written once, when the cloud config is created. */
+  writeReadme(): Promise<void>
   /** Deletes every object this plugin writes under the prefix, including v0.4 files. */
   deleteAll(): Promise<void>
 }

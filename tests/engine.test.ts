@@ -33,6 +33,12 @@ class MemoryStore implements RoamStore {
     return this.etag
   }
 
+  readmeWrites = 0
+
+  async writeReadme(): Promise<void> {
+    this.readmeWrites++
+  }
+
   async deleteAll(): Promise<void> {
     this.body = null
     this.etag = ''
@@ -107,6 +113,7 @@ describe('RoamEngine', () => {
     expect(a.config.profiles.map((p: any) => p.id)).toEqual(['p1', 'p2'])
     expect(store.doc().data.electronFlags).toBeUndefined()
     expect(store.doc().data.configRoam).toBeUndefined()
+    expect(store.readmeWrites).toBe(1)
     expect(a.engine.status).toBe('synced')
   })
 

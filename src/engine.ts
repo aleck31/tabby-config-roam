@@ -295,6 +295,8 @@ export class RoamEngine {
       this.cloudEncrypted = !!encryption
       this.lastChange = this.remote
       this.state.save({ etag, base: mergedHashes, encrypted: !!encryption })
+      // Best effort: a missing README never blocks roaming.
+      if (!remote) await this.store.writeReadme().catch(() => undefined)
       this.host.log(!remote ? 'Cloud config created from this device' : toCloud ? `Uploaded ${plural(toCloud, 'change')}: ${describeKeys(uploads, merged, remoteKeys)}` : 'Cloud config re-encrypted', 'success')
     } else if (!toLocal && (saved?.etag !== remote.etag || diffCount(saved.base, mergedHashes))) {
       this.state.save({ etag: remote.etag, base: mergedHashes, encrypted: !!remote.encryption })

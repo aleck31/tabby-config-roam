@@ -18,6 +18,15 @@ export interface S3Config {
 
 const DOC = 'config.json'
 const README = 'README.txt'
+const README_TEXT = [
+  'This folder holds the Tabby config roamed by the tabby-config-roam plugin.',
+  'config.json is the shared config of every device that roams here; the plugin merges and rewrites it.',
+  'Do not edit or delete files here by hand: use the plugin (Tabby → Settings → Config Roam).',
+  '',
+  'Plugin: https://www.npmjs.com/package/tabby-config-roam',
+  'Source: https://github.com/aleck31/tabby-config-roam',
+  '',
+].join('\n')
 const LEGACY_V04 = ['manifest.json', 'master.key', 'profiles.enc', 'vault.enc', 'appearance.enc', 'ssh.enc', 'app.enc']
 
 function status(e: any): number | undefined {
@@ -102,6 +111,10 @@ export class S3Adapter implements RoamStore {
       }
       throw e
     }
+  }
+
+  async writeReadme(): Promise<void> {
+    await this.send(new PutObjectCommand({ Bucket: this.config.bucket, Key: this.key(README), Body: README_TEXT, ContentType: 'text/plain; charset=utf-8' }))
   }
 
   async deleteAll(): Promise<void> {
