@@ -49,6 +49,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         </div>
         <button class="btn btn-primary" (click)="doSyncNow()" [disabled]="!canSyncNow()">Sync Now</button>
       </div>
+      <small *ngIf="syncError" class="text-danger d-block mb-2">{{ syncError }}</small>
 
       <div class="form-group d-flex align-items-center" style="gap: 1rem;">
         <label class="mb-0">
@@ -206,7 +207,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
           <span><strong>{{ cat.name }}</strong> — {{ cat.label }}</span>
         </label>
         <small *ngIf="vaultBlocked(cat.id)" class="text-muted d-block" style="margin-left: 1.5rem;">Not available while Tabby's “Encrypt config file” is on.</small>
-        <small *ngIf="cat.id === 'vault' && !vaultBlocked(cat.id) && roam.engine?.vaultHeld" class="text-warning d-block" style="margin-left: 1.5rem;">This device has its own vault, different from the cloud one, so it is kept here. To use the cloud vault, turn off this device's vault in Settings → Vault; its secrets will be replaced.</small>
+        <small *ngIf="cat.id === 'vault' && !vaultBlocked(cat.id) && roam.view.vaultHeld" class="text-warning d-block" style="margin-left: 1.5rem;">This device has its own vault, different from the cloud one, so it is kept here. To use the cloud vault, turn off this device's vault in Settings → Vault; its secrets will be replaced.</small>
       </div>
       <div class="p-2 mb-2" style="border-radius: 5px; background: rgba(127,127,127,0.12);">
         <small>Per operating system: <strong>hotkeys</strong>, <strong>terminal font</strong>, <strong>default profile</strong> and <strong>local shell profiles</strong> roam only between devices on the same OS (this device: {{ roam.platformLabel }}).</small>
@@ -290,6 +291,7 @@ export class SyncSettingsComponent {
   autoSaved = false
   testing = false
   testSteps: TestStep[] = []
+  syncError = ''
   stepIcon = { ok: '✓', warn: '!', error: '✗', skipped: '–' }
   passphraseInput = ''
   showPassphrase = false
@@ -354,14 +356,16 @@ export class SyncSettingsComponent {
   }
 
   statusView(): { color: string; title: string; detail: string } {
-    const e = this.roam.engine
+    const e = this.roam.view
     if (!this.roam.isConfigured()) return { color: '#6b7080', title: 'Not set up', detail: 'Fill in the storage settings below, then enable roaming.' }
-    if (this.config.store.configRoam.enabled && this.roam.paused) return { color: '#e5a34b', title: 'Paused', detail: 'Storage settings changed. Click Sync Now to roam with the new settings.' }
-    if (!this.config.store.configRoam.enabled || !e) return { color: '#6b7080', title: 'Roaming is off', detail: 'This device uses its local config only.' }
+    if (!this.config.store.configRoam.enabled) return { color: '#6b7080', title: 'Roaming is off', detail: 'This device uses its local config only.' }
+    if (e.paused) return { color: '#e5a34b', title: 'Paused', detail: 'Storage settings changed. Click Sync Now to roam with the new settings.' }
+    if (!e.running) return { color: '#4ba3ff', title: 'Starting…', detail: '' }
     switch (e.status) {
       case 'synced': {
         const change = e.lastChange ? ` · cloud last changed by ${e.lastChange.updatedBy} at ${this.logTime(e.lastChange.updatedAt)}` : ''
-        return { color: '#3fb950', title: 'In sync', detail: `Last checked ${e.lastCheckedAt?.toLocaleTimeString()}${change}` }
+        const checked = e.lastCheckedAt ? new Date(e.lastCheckedAt).toLocaleTimeString(undefined, { hourCycle: 'h23' }) : ''
+        return { color: '#3fb950', title: 'In sync', detail: `Last checked ${checked}${change}` }
       }
       case 'offline':
         return { color: '#e06c70', title: e.pending ? `Offline · ${e.pending} change(s) waiting` : 'Offline', detail: `${e.message} · retrying every ${this.roam.intervalSeconds()} s` }
@@ -383,19 +387,19 @@ export class SyncSettingsComponent {
   }
 
   canSyncNow(): boolean {
-    if (this.config.store.configRoam.enabled && this.roam.paused) return true
-    const e = this.roam.engine
-    return !!e && !['syncing', 'idle', 'locked', 'waiting'].includes(e.status)
+    const e = this.roam.view
+    if (!this.config.store.configRoam.enabled) return false
+    return e.paused || (e.running && !['syncing', 'idle', 'locked', 'waiting'].includes(e.status))
   }
 
   doSyncNow(): void {
-    if (this.roam.paused) this.roam.resume()
-    else this.roam.engine?.reconcile()
+    this.syncError = ''
+    this.roam.syncNow().catch((e: any) => this.syncError = e?.message || String(e))
   }
 
   encryptionMode(): EncryptionMode {
-    const e = this.roam.engine
-    if (!e) return 'local'
+    const e = this.roam.view
+    if (!e.running) return 'local'
     if (e.status === 'locked') return 'locked'
     if (e.cloudEncrypted === null) return 'checking'
     return e.cloudEncrypted ? 'encrypted' : 'plain'
@@ -445,17 +449,16 @@ export class SyncSettingsComponent {
 
     this.busy = true
     try {
-      const engine = this.roam.engine
       let message: string
       if (action === 'save' || action === 'clear') {
         this.config.store.configRoam.encryptionPassphrase = action === 'save' ? p : ''
         await this.config.save()
         message = action === 'save' ? 'Passphrase saved.' : 'Passphrase cleared.'
       } else if (action === 'unlock') {
-        await engine!.unlock(p)
+        await this.roam.unlock(p)
         message = 'Unlocked. This device now roams the cloud config.'
       } else {
-        await engine!.setEncryption(action === 'remove' ? '' : p)
+        await this.roam.setEncryption(action === 'remove' ? '' : p)
         message = action === 'remove'
           ? 'Encryption removed. The cloud config is plaintext.'
           : action === 'change'

@@ -1,13 +1,15 @@
-import { Injectable } from '@angular/core'
+import { Injectable, NgZone } from '@angular/core'
 import { ConfigService, NotificationsService, VaultService } from 'tabby-core'
 import { debounceTime } from 'rxjs/operators'
 import * as os from 'os'
+import { randomBytes } from 'crypto'
 import * as yaml from 'js-yaml'
 import { S3Adapter } from './adapters/s3.adapter'
 import { listProfiles } from './aws-profiles'
 import { SYNC_CATEGORIES } from './categories'
-import { RoamEngine, describeCloudDocument } from './engine'
+import { RoamEngine, RoamStatus, CloudInfo, describeCloudDocument } from './engine'
 import { LocalStorageState } from './state'
+import { LeaderLease, WindowBus, WindowRequest, BEAT_MS, VIEW_KEY } from './windows'
 
 export interface LogEntry {
   /** ISO timestamp */
@@ -21,6 +23,22 @@ export interface TestStep {
   state: 'ok' | 'warn' | 'error' | 'skipped'
   detail: string
 }
+
+/** What the settings page shows; the leading window publishes it for the others. */
+export interface RoamView {
+  running: boolean
+  status: RoamStatus
+  message: string
+  /** ISO timestamp */
+  lastCheckedAt: string | null
+  lastChange: CloudInfo | null
+  cloudEncrypted: boolean | null
+  vaultHeld: boolean
+  pending: number
+  paused: boolean
+}
+
+const IDLE_VIEW: RoamView = { running: false, status: 'idle', message: '', lastCheckedAt: null, lastChange: null, cloudEncrypted: null, vaultHeld: false, pending: 0, paused: false }
 
 export const MIN_INTERVAL_SECONDS = 10
 const LOG_KEY = 'tabby-config-roam:log'
@@ -36,18 +54,26 @@ function loadLog(): LogEntry[] {
   }
 }
 
+/**
+ * Roaming for this device. Every Tabby window loads the plugin, but only the window holding the leader lease runs the
+ * engine; the others show the state it publishes and forward user actions to it.
+ */
 @Injectable({ providedIn: 'root' })
 export class RoamService {
-  engine: RoamEngine | null = null
   /** Storage settings changed while roaming; roaming waits for Sync Now so half-typed settings never get a cloud config. */
   paused = false
   logs: LogEntry[] = loadLog()
   readonly hostname = os.hostname()
   readonly platformLabel = ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[process.platform] ?? process.platform
 
+  private engine: RoamEngine | null = null
   private timer: any = null
   private storageFingerprint = ''
   private runningInterval = 0
+  private lease: LeaderLease
+  private bus: WindowBus
+  private followerView: RoamView = IDLE_VIEW
+  private published = ''
   private onFocus = (): void => {
     const last = this.engine?.lastCheckedAt?.getTime() ?? 0
     if (Date.now() - last > MIN_INTERVAL_SECONDS * 1000) this.engine?.reconcile()
@@ -57,12 +83,43 @@ export class RoamService {
     private config: ConfigService,
     private notifications: NotificationsService,
     private vault: VaultService,
+    zone: NgZone,
   ) {
+    const newId = (): string => randomBytes(6).toString('hex')
+    this.bus = new WindowBus(localStorage, newId)
+    this.lease = new LeaderLease(localStorage, newId(), leader => leader ? this.lead() : this.follow())
+    window.addEventListener('storage', e => this.onStorage(e.key))
+    window.addEventListener('beforeunload', () => this.lease.release())
+    window.addEventListener('focus', () => {
+      if (!this.lease.isLeader && this.roam.enabled) this.bus.send('focus').catch(() => undefined)
+    })
     this.config.ready$.subscribe(() => {
-      this.normalizeProvider()
-      if (this.roam.enabled) this.start()
+      this.lease.tick()
+      setInterval(() => this.lease.tick(), BEAT_MS)
+      zone.runOutsideAngular(() => setInterval(() => this.publish(), 1000))
     })
     this.config.changed$.pipe(debounceTime(2000)).subscribe(() => this.onConfigChanged())
+  }
+
+  get isLeader(): boolean {
+    return this.lease.isLeader
+  }
+
+  get view(): RoamView {
+    if (!this.lease.isLeader) return this.followerView
+    const e = this.engine
+    if (!e) return { ...IDLE_VIEW, paused: this.paused }
+    return {
+      running: true,
+      status: e.status,
+      message: e.message,
+      lastCheckedAt: e.lastCheckedAt?.toISOString() ?? null,
+      lastChange: e.lastChange ? { updatedBy: e.lastChange.updatedBy, updatedAt: e.lastChange.updatedAt } : null,
+      cloudEncrypted: e.cloudEncrypted,
+      vaultHeld: e.vaultHeld,
+      pending: e.pending,
+      paused: false,
+    }
   }
 
   private get roam(): any {
@@ -104,10 +161,43 @@ export class RoamService {
     return Math.max(MIN_INTERVAL_SECONDS, Number(this.roam.syncIntervalSeconds) || DEFAULT_INTERVAL_SECONDS)
   }
 
-  /** (Re)creates the engine from the current settings and runs a first reconcile. */
+  /** Starts roaming with the current settings, in whichever window leads. */
   start(): void {
+    if (this.lease.isLeader) this.run()
+    else this.bus.send('start').catch(() => undefined)
+  }
+
+  /** `reason` is logged when roaming was running, e.g. when the user turns it off. */
+  stop(reason?: string): void {
+    if (this.lease.isLeader) this.halt(reason)
+    else this.bus.send('stop', reason).catch(() => undefined)
+  }
+
+  /** Checks the cloud now, or continues after a pause for changed storage settings. */
+  async syncNow(): Promise<void> {
+    if (!this.lease.isLeader) return this.bus.send('sync')
+    if (this.paused) this.run()
+    else await this.engine?.reconcile()
+  }
+
+  unlock(passphrase: string): Promise<void> {
+    return this.lease.isLeader ? this.running().unlock(passphrase) : this.bus.send('unlock', passphrase)
+  }
+
+  /** Re-encrypts the cloud config with `passphrase`, or removes encryption when it is empty. */
+  setEncryption(passphrase: string): Promise<void> {
+    return this.lease.isLeader ? this.running().setEncryption(passphrase) : this.bus.send('encryption', passphrase)
+  }
+
+  private running(): RoamEngine {
+    if (!this.engine) throw new Error('Roaming is not running.')
+    return this.engine
+  }
+
+  /** (Re)creates the engine from the current settings and runs a first reconcile. */
+  private run(): void {
     const wasRunning = !!this.engine
-    this.stop()
+    this.halt()
     this.paused = false
     if (!this.isConfigured()) return
     const s3 = this.roam.s3
@@ -136,8 +226,7 @@ export class RoamService {
     this.engine.reconcile()
   }
 
-  /** `reason` is logged when roaming was running, e.g. when the user turns it off. */
-  stop(reason?: string): void {
+  private halt(reason?: string): void {
     if (reason && this.engine) this.log(reason)
     if (this.timer) clearInterval(this.timer)
     this.timer = null
@@ -181,10 +270,11 @@ export class RoamService {
 
   /** Deletes the plugin's cloud files and turns roaming off on this device. */
   async clearCloud(): Promise<void> {
+    if (!this.lease.isLeader) return this.bus.send('clear')
     if (!this.isConfigured()) throw new Error('S3 storage is not configured')
     // Stop first so no reconcile queued after the deletion re-uploads this device's config.
     const engine = this.engine
-    this.stop('Roaming turned off')
+    this.halt('Roaming turned off')
     this.roam.enabled = false
     await this.config.save()
     if (engine) {
@@ -195,25 +285,67 @@ export class RoamService {
     }
   }
 
-  /** Continues after a pause for changed storage settings, with the settings as they are now. */
-  resume(): void {
-    this.start()
+  private lead(): void {
+    this.normalizeProvider()
+    if (this.roam.enabled) this.run()
   }
 
+  private follow(): void {
+    this.halt()
+    this.published = ''
+  }
+
+  /** Runs on the leader for another window. */
+  private async handle(request: WindowRequest): Promise<void> {
+    switch (request.action) {
+      case 'start': if (!this.engine) this.run(); return
+      case 'stop': this.halt(request.arg); return
+      case 'sync': return this.syncNow()
+      case 'focus': this.onFocus(); return
+      case 'unlock': return this.unlock(request.arg ?? '')
+      case 'encryption': return this.setEncryption(request.arg ?? '')
+      case 'clear': return this.clearCloud()
+      default: throw new Error(`Unknown request ${request.action}`)
+    }
+  }
+
+  private onStorage(key: string | null): void {
+    this.bus.onStorage(key, this.lease.isLeader ? r => this.handle(r) : undefined)
+    if (key === LOG_KEY || key === null) this.logs = loadLog()
+    if (key === VIEW_KEY && !this.lease.isLeader) {
+      try {
+        this.followerView = JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null') ?? IDLE_VIEW
+      } catch {
+        this.followerView = IDLE_VIEW
+      }
+    }
+  }
+
+  /** Leader only: shares the view with the other windows when it changes. */
+  private publish(): void {
+    if (!this.lease.isLeader) return
+    const view = JSON.stringify(this.view)
+    if (view === this.published) return
+    localStorage.setItem(VIEW_KEY, view)
+    this.published = view
+  }
+
+  /** Leader only; other windows follow the config the leader roams. */
   private onConfigChanged(): void {
+    if (!this.lease.isLeader) return
     if (!this.roam.enabled) {
       this.paused = false
-      if (this.engine) this.stop('Roaming turned off')
+      if (this.engine) this.halt('Roaming turned off')
     } else if (this.paused) {
       // Waits for Sync Now.
     } else if (!this.engine) {
-      this.start()
+      this.run()
     } else if (this.storageFingerprint !== this.storageFingerprintOf()) {
-      this.stop()
+      this.halt()
       this.paused = true
       this.log('Storage settings changed; roaming paused until you click Sync Now')
     } else if (this.runningInterval !== this.intervalSeconds()) {
-      this.start()
+      this.run()
     } else {
       this.engine.reconcile()
     }
@@ -242,7 +374,8 @@ export class RoamService {
 
   /** Kept in localStorage, not config.yaml, so logging never fires config.changed$. */
   log(message: string, level: LogEntry['level'] = 'info'): void {
-    this.logs = [{ time: new Date().toISOString(), message, level }, ...this.logs].slice(0, LOG_LIMIT)
+    // Re-read first: other windows write the same log.
+    this.logs = [{ time: new Date().toISOString(), message, level }, ...loadLog()].slice(0, LOG_LIMIT)
     localStorage.setItem(LOG_KEY, JSON.stringify(this.logs))
   }
 
