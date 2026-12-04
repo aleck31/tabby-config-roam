@@ -107,10 +107,10 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         </div>
         <div class="col-6">
           <label>Secret Access Key</label>
-          <div class="input-group">
+          <div class="input-with-icon">
             <input [type]="showSecretKey ? 'text' : 'password'" class="form-control"
                    [(ngModel)]="config.store.configRoam.s3.secretAccessKey" (ngModelChange)="autoSave()">
-            <button type="button" class="btn btn-secondary" (click)="showSecretKey = !showSecretKey" [title]="showSecretKey ? 'Hide' : 'Show'">
+            <button type="button" class="icon-btn" (click)="showSecretKey = !showSecretKey" [title]="showSecretKey ? 'Hide' : 'Show'">
               <i class="fas fa-fw" [class.fa-eye]="!showSecretKey" [class.fa-eye-slash]="showSecretKey"></i>
             </button>
           </div>
@@ -120,12 +120,12 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         <div class="form-group row">
           <div class="col-6">
             <label>Profile</label>
-            <div class="input-group">
-              <select class="form-control" [(ngModel)]="config.store.configRoam.s3.profile" (ngModelChange)="autoSave()">
+            <div class="d-flex align-items-center" style="gap: 0.5rem;">
+              <select class="form-control" style="flex: 1;" [(ngModel)]="config.store.configRoam.s3.profile" (ngModelChange)="autoSave()">
                 <option value="" disabled>{{ profiles.length ? 'Choose a profile' : 'No profiles in ~/.aws' }}</option>
                 <option *ngFor="let p of profileOptions()" [value]="p.name">{{ p.name }} — {{ p.kind }}</option>
               </select>
-              <button type="button" class="btn btn-secondary" (click)="loadProfiles()" title="Reload profiles"><i class="fas fa-fw fa-sync"></i></button>
+              <button type="button" class="icon-btn" (click)="loadProfiles()" title="Reload profiles"><i class="fas fa-fw fa-sync"></i></button>
             </div>
           </div>
         </div>
@@ -159,9 +159,9 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
       <div class="form-group row" *ngIf="encryptionMode() !== 'checking'">
         <div class="col-6">
           <label>{{ encryptionMode() === 'encrypted' ? 'New Passphrase' : 'Passphrase' }}</label>
-          <div class="input-group">
+          <div class="input-with-icon">
             <input [type]="showPassphrase ? 'text' : 'password'" class="form-control" [(ngModel)]="passphraseInput" placeholder="At least 6 characters">
-            <button type="button" class="btn btn-secondary" (click)="showPassphrase = !showPassphrase" [title]="showPassphrase ? 'Hide' : 'Show'">
+            <button type="button" class="icon-btn" (click)="showPassphrase = !showPassphrase" [title]="showPassphrase ? 'Hide' : 'Show'">
               <i class="fas fa-fw" [class.fa-eye]="!showPassphrase" [class.fa-eye-slash]="showPassphrase"></i>
             </button>
           </div>
@@ -252,6 +252,11 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
     .form-control { background-color: rgba(127, 127, 127, 0.14); border: 1px solid rgba(127, 127, 127, 0.5); }
     .form-control:focus { background-color: rgba(127, 127, 127, 0.2); border-color: var(--bs-primary, #2f7ff0); box-shadow: none; }
     .form-control::placeholder { opacity: 0.45; }
+    .icon-btn { background: none; border: none; padding: 0.25rem; color: inherit; opacity: 0.6; line-height: 1; }
+    .icon-btn:hover { opacity: 1; }
+    .input-with-icon { position: relative; }
+    .input-with-icon .form-control { padding-right: 2.5rem; }
+    .input-with-icon .icon-btn { position: absolute; top: 50%; right: 0.5rem; transform: translateY(-50%); }
   `],
 })
 export class SyncSettingsComponent {
