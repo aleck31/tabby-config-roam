@@ -1,9 +1,12 @@
 import { Component } from '@angular/core'
 import { ConfigService } from 'tabby-core'
-import { SyncService } from '../sync.service'
-import { SYNC_CATEGORIES } from '../categories'
+import { RoamService, MIN_INTERVAL_SECONDS } from '../roam.service'
+import { SYNC_CATEGORIES, DEVICE_ONLY_FIELDS } from '../categories'
 
 declare const PLUGIN_VERSION: string
+
+type Result = { success: boolean; message: string } | null
+type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
 
 @Component({
   selector: 'sync-settings',
@@ -11,263 +14,175 @@ declare const PLUGIN_VERSION: string
     <div class="form-group">
       <div class="d-flex justify-content-between align-items-center">
         <h3 class="mb-0">Config Roam</h3>
-        <small *ngIf="autoSaved" class="text-success" style="opacity: 0.9;">✓ Saved</small>
+        <small *ngIf="autoSaved" class="text-success">✓ Saved</small>
       </div>
-      <small class="text-muted">Sync your Tabby config across devices via S3-compatible storage.</small>
+      <small class="text-muted">Your Tabby config lives in your S3 bucket; every device reads and writes it there.</small>
     </div>
 
     <ul class="nav nav-tabs mb-3">
-      <li class="nav-item">
-        <a class="nav-link" [class.active]="activeTab === 'general'" (click)="activeTab = 'general'">GENERAL</a>
-      </li>
-      <li class="nav-item">
-        <a class="nav-link" [class.active]="activeTab === 'categories'" (click)="activeTab = 'categories'">CATEGORIES</a>
-      </li>
-      <li class="nav-item">
-        <a class="nav-link" [class.active]="activeTab === 'export'" (click)="activeTab = 'export'">MAINTENANCE</a>
-      </li>
-      <li class="nav-item">
-        <a class="nav-link" [class.active]="activeTab === 'logs'" (click)="activeTab = 'logs'">LOGS</a>
-      </li>
+      <li class="nav-item"><a class="nav-link" [class.active]="activeTab === 'general'" (click)="activeTab = 'general'">GENERAL</a></li>
+      <li class="nav-item"><a class="nav-link" [class.active]="activeTab === 'categories'" (click)="activeTab = 'categories'">CATEGORIES</a></li>
+      <li class="nav-item"><a class="nav-link" [class.active]="activeTab === 'maintenance'" (click)="activeTab = 'maintenance'">MAINTENANCE</a></li>
+      <li class="nav-item"><a class="nav-link" [class.active]="activeTab === 'logs'" (click)="activeTab = 'logs'">LOGS</a></li>
     </ul>
 
-    <!-- GENERAL TAB -->
+    <!-- GENERAL -->
     <div *ngIf="activeTab === 'general'">
-      <h5>S3 Configuration</h5>
+      <div class="d-flex align-items-center p-2 mb-2" style="gap: 0.75rem; border-radius: 5px; background: rgba(127,127,127,0.12);">
+        <span [style.background]="statusView().color" style="width: 9px; height: 9px; border-radius: 50%; flex: none;"></span>
+        <div style="flex: 1;">
+          <strong>{{ statusView().title }}</strong><br>
+          <small class="text-muted">{{ statusView().detail }}</small>
+        </div>
+        <button class="btn btn-primary" (click)="doSyncNow()" [disabled]="!canSyncNow()">Sync Now</button>
+      </div>
 
+      <div class="form-group d-flex align-items-center" style="gap: 1rem;">
+        <label class="mb-0">
+          <input type="checkbox" [(ngModel)]="config.store.configRoam.enabled" (ngModelChange)="onToggle()" [disabled]="!roam.isConfigured()">
+          Enable Roaming
+        </label>
+        <div *ngIf="config.store.configRoam.enabled" class="d-flex align-items-center" style="gap: 0.5rem;">
+          <small class="text-muted">Check cloud every</small>
+          <input type="number" class="form-control" style="width: 80px;" [min]="minInterval"
+                 [(ngModel)]="config.store.configRoam.syncIntervalSeconds" (ngModelChange)="autoSave()">
+          <small class="text-muted">s</small>
+          <small *ngIf="config.store.configRoam.syncIntervalSeconds < minInterval" class="text-warning">minimum {{ minInterval }} s</small>
+        </div>
+      </div>
+      <small class="text-muted d-block mb-3">
+        When on, this device takes its config from the cloud and writes every change back. The first time, cloud settings replace this device's; settings that exist only here are added to the cloud.
+      </small>
+
+      <h5>S3 Storage</h5>
       <div class="form-group row">
         <div class="col-6">
           <label>Region</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region"
-                 placeholder="ap-southeast-1" (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region" placeholder="ap-southeast-1" (ngModelChange)="autoSave()">
         </div>
         <div class="col-6">
           <label>Bucket</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.bucket"
-                 placeholder="my-tabby-sync" (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.bucket" placeholder="my-tabby-config" (ngModelChange)="autoSave()">
         </div>
       </div>
-
       <div class="form-group row">
         <div class="col-6">
           <label>Access Key ID</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.accessKeyId"
-                 (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.accessKeyId" (ngModelChange)="autoSave()">
         </div>
         <div class="col-6">
           <label>Prefix</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.prefix"
-                 placeholder="tabby-config-roam/" (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.prefix" placeholder="tabby-config-roam/" (ngModelChange)="autoSave()">
         </div>
       </div>
-
       <div class="form-group row">
         <div class="col-6">
           <label>Secret Access Key</label>
           <div class="input-group">
             <input [type]="showSecretKey ? 'text' : 'password'" class="form-control"
                    [(ngModel)]="config.store.configRoam.s3.secretAccessKey" (ngModelChange)="autoSave()">
-            <button type="button" class="btn btn-secondary" (click)="showSecretKey = !showSecretKey"
-                    [title]="showSecretKey ? 'Hide' : 'Show'">
+            <button type="button" class="btn btn-secondary" (click)="showSecretKey = !showSecretKey" [title]="showSecretKey ? 'Hide' : 'Show'">
               <i class="fas fa-fw" [class.fa-eye]="!showSecretKey" [class.fa-eye-slash]="showSecretKey"></i>
             </button>
           </div>
         </div>
         <div class="col-6">
           <label>Custom Endpoint <small class="text-muted">(optional)</small></label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.endpoint"
-                 placeholder="https://s3.example.com" (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.endpoint" placeholder="https://s3.example.com" (ngModelChange)="autoSave()">
         </div>
       </div>
-
-      <div class="form-group mt-3">
-        <button class="btn btn-info" (click)="doTest()" [disabled]="testing">
-          {{ testing ? 'Testing...' : 'Test Connection' }}
-        </button>
-        <span *ngIf="testResult" class="ml-2"
-              [class.text-success]="testResult.success"
-              [class.text-danger]="!testResult.success">
-          {{ testResult.message }}
-        </span>
+      <div class="form-group">
+        <button class="btn btn-info" (click)="doTest()" [disabled]="testing">{{ testing ? 'Testing...' : 'Test Connection' }}</button>
+        <span *ngIf="testResult" class="ms-2" [class.text-success]="testResult.success" [class.text-danger]="!testResult.success">{{ testResult.message }}</span>
       </div>
 
       <hr>
-
       <h5>Encryption</h5>
-
-      <div class="form-group">
-        <small *ngIf="hasPassphrase()" class="text-success">🔒 Passphrase is set.</small>
-        <small *ngIf="!hasPassphrase()" class="text-warning">🔓 No passphrase set — data uploads in plaintext. Set one for defense-in-depth.</small>
-      </div>
-
-      <div class="form-group row">
-        <div *ngIf="hasPassphrase()" class="col-6">
-          <label>Current Passphrase</label>
-          <div class="input-group">
-            <input [type]="showOldPassphrase ? 'text' : 'password'" class="form-control"
-                   [(ngModel)]="oldPassphrase" placeholder="Required to change or remove">
-            <button type="button" class="btn btn-secondary" (click)="showOldPassphrase = !showOldPassphrase"
-                    [title]="showOldPassphrase ? 'Hide' : 'Show'">
-              <i class="fas fa-fw" [class.fa-eye]="!showOldPassphrase" [class.fa-eye-slash]="showOldPassphrase"></i>
-            </button>
-          </div>
+      <ng-container [ngSwitch]="encryptionMode()">
+        <div *ngSwitchCase="'local'" class="form-group">
+          <small *ngIf="hasStoredPassphrase()" class="text-success">🔒 Passphrase saved on this device. The cloud config is encrypted with it once roaming starts.</small>
+          <small *ngIf="!hasStoredPassphrase()" class="text-warning">🔓 No passphrase. Set one before enabling roaming to keep the cloud config encrypted from the first upload.</small>
         </div>
+        <div *ngSwitchCase="'checking'" class="form-group"><small class="text-muted">Checking the cloud config…</small></div>
+        <div *ngSwitchCase="'locked'" class="form-group"><small class="text-warning">🔐 The cloud config is encrypted. Enter its passphrase to roam on this device.</small></div>
+        <div *ngSwitchCase="'encrypted'" class="form-group"><small class="text-success">🔒 The cloud config is encrypted with your passphrase.</small></div>
+        <div *ngSwitchCase="'plain'" class="form-group"><small class="text-warning">🔓 The cloud config is not encrypted: anyone who can read the bucket can read it.</small></div>
+      </ng-container>
+
+      <div class="form-group row" *ngIf="encryptionMode() !== 'checking'">
         <div class="col-6">
-          <label>{{ hasPassphrase() ? 'New Passphrase' : 'Passphrase' }}</label>
+          <label>{{ encryptionMode() === 'encrypted' ? 'New Passphrase' : 'Passphrase' }}</label>
           <div class="input-group">
-            <input [type]="showNewPassphrase ? 'text' : 'password'" class="form-control"
-                   [(ngModel)]="newPassphrase" placeholder="A memorable phrase, e.g. my cat has 3 legs">
-            <button type="button" class="btn btn-secondary" (click)="showNewPassphrase = !showNewPassphrase"
-                    [title]="showNewPassphrase ? 'Hide' : 'Show'">
-              <i class="fas fa-fw" [class.fa-eye]="!showNewPassphrase" [class.fa-eye-slash]="showNewPassphrase"></i>
+            <input [type]="showPassphrase ? 'text' : 'password'" class="form-control" [(ngModel)]="passphraseInput" placeholder="At least 6 characters, e.g. my cat has 3 legs">
+            <button type="button" class="btn btn-secondary" (click)="showPassphrase = !showPassphrase" [title]="showPassphrase ? 'Hide' : 'Show'">
+              <i class="fas fa-fw" [class.fa-eye]="!showPassphrase" [class.fa-eye-slash]="showPassphrase"></i>
             </button>
           </div>
         </div>
       </div>
-
-      <div class="form-group d-flex align-items-center" style="gap: 0.5rem; margin-top: 0.75rem;">
-        <button class="btn btn-warning" (click)="doApplyPassphrase()" [disabled]="changingPassphrase || !newPassphrase">
-          {{ changingPassphrase ? 'Applying...' : (hasPassphrase() ? 'Change Passphrase' : 'Set Passphrase') }}
-        </button>
-        <button *ngIf="hasPassphrase()" class="btn btn-outline-danger" (click)="doRemoveEncryption()"
-                [disabled]="removingEncryption || !oldPassphrase">
-          {{ removingEncryption ? 'Removing...' : 'Remove Encryption' }}
-        </button>
-      </div>
-      <div class="form-group" *ngIf="passphraseResult">
-        <span [class.text-success]="passphraseResult.success"
-              [class.text-danger]="!passphraseResult.success">
-          {{ passphraseResult.message }}
-        </span>
-      </div>
-      <div class="form-group" *ngIf="removeResult">
-        <span [class.text-success]="removeResult.success"
-              [class.text-danger]="!removeResult.success">
-          {{ removeResult.message }}
-        </span>
-      </div>
-
-      <div *ngIf="isConfigured()">
-        <hr>
-        <h5>Sync</h5>
-
-        <div class="form-group d-flex align-items-center" style="gap: 1rem;">
-          <label class="mb-0">
-            <input type="checkbox" [(ngModel)]="config.store.configRoam.enabled" (ngModelChange)="onToggle()">
-            Enable Auto Sync
-          </label>
-          <div *ngIf="config.store.configRoam.enabled" class="d-flex align-items-center" style="gap: 0.5rem;">
-            <label class="mb-0">Interval (seconds)</label>
-            <input type="number" class="form-control" style="width: 80px;"
-                   [(ngModel)]="config.store.configRoam.syncIntervalSeconds"
-                   min="10" (ngModelChange)="autoSave()">
-          </div>
-        </div>
-
-        <div class="form-group d-flex align-items-center" style="gap: 0.5rem;">
-          <button [class]="confirmOverwrite ? 'btn btn-danger' : 'btn btn-success'" (click)="doUpload()"
-                  [disabled]="sync.status === 'uploading' || sync.status === 'downloading'">
-            {{ confirmOverwrite ? 'Confirm Overwrite' : 'Push to Cloud' }}
-          </button>
-          <button class="btn btn-warning" (click)="doDownload()"
-                  [disabled]="sync.status === 'uploading' || sync.status === 'downloading'">
-            Pull from Cloud
-          </button>
-          <small class="text-muted">Push replaces cloud with local. Pull replaces local with cloud.</small>
-        </div>
+      <div class="form-group d-flex align-items-center" style="gap: 0.5rem;" [ngSwitch]="encryptionMode()">
+        <ng-container *ngSwitchCase="'local'">
+          <button class="btn btn-warning" (click)="doEncryption('save')" [disabled]="busy || !passphraseInput">Save Passphrase</button>
+          <button *ngIf="hasStoredPassphrase()" class="btn btn-outline-danger" (click)="doEncryption('clear')" [disabled]="busy">Clear Passphrase</button>
+        </ng-container>
+        <button *ngSwitchCase="'locked'" class="btn btn-primary" (click)="doEncryption('unlock')" [disabled]="busy || !passphraseInput">{{ busy ? 'Unlocking...' : 'Unlock' }}</button>
+        <ng-container *ngSwitchCase="'encrypted'">
+          <button class="btn btn-warning" (click)="doEncryption('change')" [disabled]="busy || !passphraseInput">{{ busy ? 'Applying...' : 'Change Passphrase' }}</button>
+          <button class="btn btn-outline-danger" (click)="doEncryption('remove')" [disabled]="busy">Remove Encryption</button>
+        </ng-container>
+        <button *ngSwitchCase="'plain'" class="btn btn-warning" (click)="doEncryption('encrypt')" [disabled]="busy || !passphraseInput">{{ busy ? 'Encrypting...' : 'Encrypt' }}</button>
+        <span *ngIf="encryptionResult" [class.text-success]="encryptionResult.success" [class.text-danger]="!encryptionResult.success">{{ encryptionResult.message }}</span>
       </div>
     </div>
 
-    <!-- CATEGORIES TAB -->
+    <!-- CATEGORIES -->
     <div *ngIf="activeTab === 'categories'">
-      <p class="text-muted">Select which config categories to sync. All enabled by default.</p>
+      <p class="text-muted">Choose what roams on <strong>this device</strong>. A category you turn off stays local here: it is neither taken from nor sent to the cloud, and other devices keep roaming it.</p>
       <div class="form-group" *ngFor="let cat of categories" style="margin-bottom: 0.75rem;">
         <label style="display: flex; align-items: center; gap: 0.5rem;">
           <input type="checkbox" [(ngModel)]="config.store.configRoam.categories[cat.id]" (ngModelChange)="autoSave()">
           <span><strong>{{ cat.id | titlecase }}</strong> — {{ cat.label }}</span>
         </label>
       </div>
+      <small class="text-muted">Never roamed: {{ deviceOnly }}.</small>
     </div>
 
-    <!-- SETTINGS TAB -->
-    <div *ngIf="activeTab === 'export'">
+    <!-- MAINTENANCE -->
+    <div *ngIf="activeTab === 'maintenance'">
       <h5>Plugin Info</h5>
       <div class="form-group">
-        <small class="text-muted">Device ID: {{ config.store.configRoam.deviceId }}</small><br>
-        <small class="text-muted">Version: v{{ version }}</small>
+        <small class="text-muted">This device: {{ roam.hostname }} · Version: v{{ version }}</small>
       </div>
-
       <div class="form-group">
-        <button class="btn btn-info btn-sm" (click)="doCheckUpdate()" [disabled]="checkingUpdate">
-          {{ checkingUpdate ? 'Checking...' : 'Check for Update' }}
-        </button>
-        <span *ngIf="updateResult" class="ml-2"
-              [class.text-success]="!updateResult.hasUpdate"
-              [class.text-info]="updateResult.hasUpdate">
-          {{ updateResult.message }}
-        </span>
+        <button class="btn btn-info btn-sm" (click)="doCheckUpdate()" [disabled]="checkingUpdate">{{ checkingUpdate ? 'Checking...' : 'Check for Update' }}</button>
+        <span *ngIf="updateResult" class="ms-2" [class.text-success]="!updateResult.hasUpdate" [class.text-info]="updateResult.hasUpdate">{{ updateResult.message }}</span>
       </div>
 
       <hr>
-
-      <h5>Export</h5>
-      <p><small>Saves S3 credentials, prefix, passphrase, and sync preferences to a JSON file.</small></p>
-      <div class="form-group">
+      <h5>Export / Import</h5>
+      <p><small>Plugin settings (S3 credentials, passphrase, categories) as a JSON file, to set up another device. Store it securely.</small></p>
+      <div class="form-group d-flex align-items-center" style="gap: 0.5rem;">
         <button class="btn btn-primary" (click)="doExport()">Export Config</button>
-      </div>
-
-      <hr>
-
-      <h5>Import</h5>
-      <p><small>Load plugin settings from a previously exported JSON file. This will overwrite current settings.</small></p>
-      <div class="form-group">
         <button class="btn btn-warning" (click)="doImport()">Import Config</button>
-        <span *ngIf="importResult" class="ml-2"
-              [class.text-success]="importResult.success"
-              [class.text-danger]="!importResult.success">
-          {{ importResult.message }}
-        </span>
-      </div>
-
-      <div class="form-group text-warning mt-3">
-        ⚠️ The exported file may contain sensitive data (S3 credentials, encryption passphrase). Store it securely.
+        <span *ngIf="importResult" [class.text-success]="importResult.success" [class.text-danger]="!importResult.success">{{ importResult.message }}</span>
       </div>
 
       <hr>
-
       <h5>Clear Cloud Data</h5>
-      <p><small>Deletes all synced files from cloud (categories, master key, manifest). Local config is not affected.</small></p>
-      <div class="form-group">
-        <button class="btn btn-danger" (click)="doClearCloud()" [disabled]="clearingCloud">
-          {{ clearingCloud ? 'Clearing...' : 'Clear Cloud Data' }}
-        </button>
-        <span *ngIf="clearResult" class="ml-2"
-              [class.text-success]="clearResult.success"
-              [class.text-danger]="!clearResult.success">
-          {{ clearResult.message }}
-        </span>
+      <p><small>Deletes this plugin's files under the prefix and turns roaming off on this device. Local config is untouched; devices still roaming upload theirs again on their next check.</small></p>
+      <div class="form-group d-flex align-items-center" style="gap: 0.5rem;">
+        <button class="btn btn-danger" (click)="doClearCloud()" [disabled]="clearingCloud || !roam.isConfigured()">{{ clearingCloud ? 'Clearing...' : 'Clear Cloud Data' }}</button>
+        <span *ngIf="clearResult" [class.text-success]="clearResult.success" [class.text-danger]="!clearResult.success">{{ clearResult.message }}</span>
       </div>
     </div>
 
-    <!-- LOGS TAB -->
+    <!-- LOGS -->
     <div *ngIf="activeTab === 'logs'">
-      <div class="form-group">
-        <span class="badge mr-2"
-              [class.badge-success]="sync.status === 'idle'"
-              [class.badge-info]="sync.status === 'uploading' || sync.status === 'downloading'"
-              [class.badge-danger]="sync.status === 'error'">
-          {{ sync.status }}
-        </span>
-      </div>
-
-      <div class="form-group text-danger" *ngIf="sync.lastError">
-        <strong>Last Error:</strong> {{ sync.lastError }}
-      </div>
-
-      <h5>Sync Log</h5>
-      <div *ngIf="sync.logs.length === 0" class="text-muted">No sync activity yet.</div>
-      <div class="log-container" style="max-height: 400px; overflow-y: auto; font-family: monospace; font-size: 12px;">
-        <div *ngFor="let log of sync.logs" [class.text-danger]="log.level === 'error'" [class.text-success]="log.level === 'success'">
+      <div class="form-group"><strong>{{ statusView().title }}</strong> <small class="text-muted">{{ statusView().detail }}</small></div>
+      <h5>Log</h5>
+      <div *ngIf="roam.logs.length === 0" class="text-muted">No activity yet.</div>
+      <div style="max-height: 400px; overflow-y: auto; font-family: monospace; font-size: 12px;">
+        <div *ngFor="let log of roam.logs" [class.text-danger]="log.level === 'error'" [class.text-success]="log.level === 'success'">
           <small class="text-muted">{{ log.time }}</small> {{ log.message }}
         </div>
       </div>
@@ -278,122 +193,132 @@ export class SyncSettingsComponent {
   activeTab = 'general'
   version = PLUGIN_VERSION
   categories = SYNC_CATEGORIES
-  testResult: { success: boolean; message: string } | null = null
-  testing = false
+  deviceOnly = DEVICE_ONLY_FIELDS.join(', ')
+  minInterval = MIN_INTERVAL_SECONDS
   autoSaved = false
-  importResult: { success: boolean; message: string } | null = null
+  testing = false
+  testResult: Result = null
+  passphraseInput = ''
+  showPassphrase = false
+  showSecretKey = false
+  busy = false
+  encryptionResult: Result = null
   checkingUpdate = false
   updateResult: { hasUpdate: boolean; message: string } | null = null
-  oldPassphrase = ''
-  newPassphrase = ''
-  changingPassphrase = false
-  removingEncryption = false
-  removeResult: { success: boolean; message: string } | null = null
+  importResult: Result = null
   clearingCloud = false
-  clearResult: { success: boolean; message: string } | null = null
-  confirmOverwrite = false
-  private confirmTimer: any = null
-  passphraseResult: { success: boolean; message: string } | null = null
-  showSecretKey = false
-  showOldPassphrase = false
-  showNewPassphrase = false
+  clearResult: Result = null
+  private savedTimer: any = null
 
   constructor(
     public config: ConfigService,
-    public sync: SyncService,
+    public roam: RoamService,
   ) {}
 
-  isConfigured(): boolean {
-    const s3 = this.config.store.configRoam?.s3
-    return !!(s3?.bucket && s3?.accessKeyId && s3?.secretAccessKey)
+  statusView(): { color: string; title: string; detail: string } {
+    const e = this.roam.engine
+    if (!this.roam.isConfigured()) return { color: '#6b7080', title: 'Not set up', detail: 'Fill in the S3 storage settings below, then enable roaming.' }
+    if (!this.config.store.configRoam.enabled || !e) return { color: '#6b7080', title: 'Roaming is off', detail: 'This device uses its local config only.' }
+    switch (e.status) {
+      case 'synced': {
+        const change = e.lastChange ? ` · last change by ${e.lastChange.updatedBy} at ${new Date(e.lastChange.updatedAt).toLocaleString()}` : ''
+        return { color: '#3fb950', title: 'Up to date', detail: `Checked ${e.lastCheckedAt?.toLocaleTimeString()}${change}` }
+      }
+      case 'offline':
+        return { color: '#e06c70', title: e.pending ? `Offline · ${e.pending} change(s) waiting` : 'Offline', detail: `${e.message} · retrying every ${this.roam.intervalSeconds()} s` }
+      case 'locked':
+        return { color: '#e5a34b', title: 'Passphrase needed', detail: e.message }
+      case 'error':
+        return { color: '#e06c70', title: 'Sync error', detail: e.message }
+      default:
+        return { color: '#4ba3ff', title: 'Syncing…', detail: '' }
+    }
   }
 
-  async doTest(): Promise<void> {
-    this.testing = true
-    this.testResult = null
-    this.testResult = await this.sync.testConnection()
-    this.testing = false
+  canSyncNow(): boolean {
+    const e = this.roam.engine
+    return !!e && e.status !== 'syncing' && e.status !== 'idle' && e.status !== 'locked'
+  }
+
+  doSyncNow(): void {
+    this.roam.engine?.reconcile()
+  }
+
+  encryptionMode(): EncryptionMode {
+    const e = this.roam.engine
+    if (!e) return 'local'
+    if (e.status === 'locked') return 'locked'
+    if (e.cloudEncrypted === null) return 'checking'
+    return e.cloudEncrypted ? 'encrypted' : 'plain'
+  }
+
+  hasStoredPassphrase(): boolean {
+    return !!this.config.store.configRoam.encryptionPassphrase
   }
 
   autoSave(): void {
     this.config.save()
     this.autoSaved = true
-    setTimeout(() => this.autoSaved = false, 2000)
+    clearTimeout(this.savedTimer)
+    this.savedTimer = setTimeout(() => this.autoSaved = false, 2000)
   }
 
   onToggle(): void {
     this.autoSave()
-    if (this.config.store.configRoam.enabled) {
-      this.sync.start()
-    } else {
-      this.sync.stop()
-    }
+    if (this.config.store.configRoam.enabled) this.roam.start()
+    else this.roam.stop()
   }
 
-  hasPassphrase(): boolean {
-    return !!this.config.store.configRoam?.encryptionPassphrase
+  async doTest(): Promise<void> {
+    this.testing = true
+    this.testResult = null
+    this.testResult = await this.roam.testConnection()
+    this.testing = false
   }
 
-  async doApplyPassphrase(): Promise<void> {
-    if (!this.newPassphrase) {
-      this.passphraseResult = { success: false, message: 'New passphrase is required.' }
-      return
-    }
-    if (this.newPassphrase.length < 6) {
-      this.passphraseResult = { success: false, message: 'Passphrase must be at least 6 characters.' }
-      return
-    }
-    if (!/^[\x20-\x7E]+$/.test(this.newPassphrase)) {
-      this.passphraseResult = { success: false, message: 'Passphrase must contain only ASCII characters (letters, numbers, symbols).' }
-      return
-    }
-    if (this.hasPassphrase() && !this.oldPassphrase) {
-      this.passphraseResult = { success: false, message: 'Current passphrase is required to change it.' }
-      return
-    }
-    if (this.oldPassphrase && this.oldPassphrase === this.newPassphrase) {
-      this.passphraseResult = { success: false, message: 'New passphrase must differ from the current one.' }
-      return
-    }
+  private passphraseProblem(p: string): string | null {
+    if (p.length < 6) return 'Passphrase must be at least 6 characters.'
+    if (!/^[\x20-\x7E]+$/.test(p)) return 'Passphrase must contain only ASCII letters, digits, symbols or spaces.'
+    return null
+  }
 
-    this.changingPassphrase = true
-    this.passphraseResult = null
-    try {
-      if (this.hasPassphrase()) {
-        // Modify path: re-encrypt remote master.key with new passphrase
-        await this.sync.reEncryptMasterKey(this.oldPassphrase, this.newPassphrase)
-        this.config.store.configRoam.encryptionPassphrase = this.newPassphrase
-        this.config.save()
-        this.passphraseResult = {
-          success: true,
-          message: 'Passphrase changed. Remember to enter the new passphrase on your other devices.',
-        }
-      } else {
-        // First-time path: refuse if a remote master.key already exists
-        // (would mean another device set it first — local must match it).
-        const existing = await this.sync.remoteMasterKeyExists()
-        if (existing) {
-          this.passphraseResult = {
-            success: false,
-            message: 'Remote already has a passphrase from another device. Enter that passphrase as Current Passphrase to use it here.',
-          }
-          return
-        }
-        this.config.store.configRoam.encryptionPassphrase = this.newPassphrase
-        this.config.save()
-        // Restart sync so the service rebuilds DEK/master.key with the new passphrase
-        if (this.config.store.configRoam.enabled) {
-          this.sync.stop()
-          this.sync.start()
-        }
-        this.passphraseResult = { success: true, message: 'Passphrase set. Encryption will be applied on next Push to Cloud.' }
+  async doEncryption(action: 'save' | 'clear' | 'unlock' | 'change' | 'remove' | 'encrypt'): Promise<void> {
+    const p = this.passphraseInput
+    this.encryptionResult = null
+    if (['save', 'change', 'encrypt'].includes(action)) {
+      const problem = this.passphraseProblem(p)
+      if (problem) {
+        this.encryptionResult = { success: false, message: problem }
+        return
       }
-      this.oldPassphrase = ''
-      this.newPassphrase = ''
+    }
+    if (action === 'remove' && !window.confirm('Remove encryption? The cloud config will be stored in plaintext and other devices continue without a passphrase.')) return
+
+    this.busy = true
+    try {
+      const engine = this.roam.engine
+      let message: string
+      if (action === 'save' || action === 'clear') {
+        this.config.store.configRoam.encryptionPassphrase = action === 'save' ? p : ''
+        await this.config.save()
+        message = action === 'save' ? 'Passphrase saved.' : 'Passphrase cleared.'
+      } else if (action === 'unlock') {
+        await engine!.unlock(p)
+        message = 'Unlocked. This device now roams the cloud config.'
+      } else {
+        await engine!.setEncryption(action === 'remove' ? '' : p)
+        message = action === 'remove'
+          ? 'Encryption removed. The cloud config is plaintext.'
+          : action === 'change'
+            ? 'Passphrase changed. Other devices will ask for the new one on their next check.'
+            : 'The cloud config is now encrypted.'
+      }
+      this.passphraseInput = ''
+      this.encryptionResult = { success: true, message }
     } catch (e: any) {
-      this.passphraseResult = { success: false, message: e.message || 'Failed to apply passphrase.' }
+      this.encryptionResult = { success: false, message: e.message || 'Failed' }
     } finally {
-      this.changingPassphrase = false
+      this.busy = false
     }
   }
 
@@ -402,13 +327,10 @@ export class SyncSettingsComponent {
     this.updateResult = null
     try {
       const res = await fetch('https://registry.npmjs.org/tabby-config-roam/latest')
-      const data = await res.json()
-      const latest = data.version
-      if (latest !== this.version) {
-        this.updateResult = { hasUpdate: true, message: `New version available: v${latest}` }
-      } else {
-        this.updateResult = { hasUpdate: false, message: 'You are on the latest version.' }
-      }
+      const latest = (await res.json()).version
+      this.updateResult = latest !== this.version
+        ? { hasUpdate: true, message: `New version available: v${latest}` }
+        : { hasUpdate: false, message: 'You are on the latest version.' }
     } catch {
       this.updateResult = { hasUpdate: false, message: 'Failed to check for updates.' }
     } finally {
@@ -417,8 +339,7 @@ export class SyncSettingsComponent {
   }
 
   doExport(): void {
-    const data = JSON.stringify(this.config.store.configRoam, null, 2)
-    const blob = new Blob([data], { type: 'application/json' })
+    const blob = new Blob([JSON.stringify(this.config.store.configRoam, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -428,11 +349,7 @@ export class SyncSettingsComponent {
   }
 
   doImport(): void {
-    const confirmed = window.confirm(
-      'Import will overwrite your current Config Roam settings (S3 credentials, passphrase, sync preferences). Your local Tabby config and your device ID are preserved. Continue?',
-    )
-    if (!confirmed) return
-
+    if (!window.confirm('Import overwrites this device\'s Config Roam settings (S3 credentials, passphrase, categories). Your Tabby config is not changed by the import itself. Continue?')) return
     const input = document.createElement('input')
     input.type = 'file'
     input.accept = '.json'
@@ -440,46 +357,21 @@ export class SyncSettingsComponent {
       const file = input.files?.[0]
       if (!file) return
       const reader = new FileReader()
-      reader.onload = () => {
+      reader.onload = async () => {
         try {
           const imported = JSON.parse(reader.result as string)
           if (!imported || typeof imported !== 'object') throw new Error('Invalid format')
-
           const target = this.config.store.configRoam
-          // Warn if both sides have a passphrase and they differ — switching would
-          // make the local passphrase no longer match the remote master.key.
-          if (target.encryptionPassphrase
-              && imported.encryptionPassphrase
-              && target.encryptionPassphrase !== imported.encryptionPassphrase) {
-            const ok = window.confirm(
-              'The imported passphrase differs from your current one. After import, this device will use the imported passphrase. Sync will fail unless the remote master.key was created with that passphrase. Continue?',
-            )
-            if (!ok) {
-              this.importResult = { success: false, message: 'Import cancelled.' }
-              return
-            }
-          }
-          // Allowlist of top-level scalar fields — unknown keys are ignored on purpose.
-          const SCALAR_FIELDS = ['enabled', 'adapter', 'autoSync', 'syncIntervalSeconds', 'encryptionPassphrase']
-          for (const k of SCALAR_FIELDS) {
+          // Allowlist: unknown keys in the file are ignored.
+          for (const k of ['enabled', 'adapter', 'syncIntervalSeconds', 'encryptionPassphrase']) {
             if (imported[k] !== undefined) target[k] = imported[k]
           }
-          // Nested objects — merge per-key so a partial export doesn't drop existing fields.
-          if (imported.s3 && typeof imported.s3 === 'object') {
-            Object.assign(target.s3, imported.s3)
-          }
-          if (imported.categories && typeof imported.categories === 'object') {
-            Object.assign(target.categories, imported.categories)
-          }
-          // deviceId is intentionally not imported — each device must keep its own,
-          // otherwise pull-before-push and checkAndPull can't tell devices apart.
-
-          this.config.save()
-          this.sync.stop()
-          if (target.enabled) this.sync.start()
-
-          this.importResult = { success: true, message: 'Config imported. Sync service restarted.' }
-          setTimeout(() => this.importResult = null, 5000)
+          if (imported.s3 && typeof imported.s3 === 'object') Object.assign(target.s3, imported.s3)
+          if (imported.categories && typeof imported.categories === 'object') Object.assign(target.categories, imported.categories)
+          await this.config.save()
+          if (target.enabled) this.roam.start()
+          else this.roam.stop()
+          this.importResult = { success: true, message: target.enabled ? 'Imported. Roaming started.' : 'Imported.' }
         } catch (e: any) {
           this.importResult = { success: false, message: e.message || 'Failed to import' }
         }
@@ -489,57 +381,18 @@ export class SyncSettingsComponent {
     input.click()
   }
 
-  async doRemoveEncryption(): Promise<void> {
-    this.removingEncryption = true
-    this.removeResult = null
-    try {
-      await this.sync.removeEncryption(this.oldPassphrase)
-      this.oldPassphrase = ''
-      this.removeResult = { success: true, message: 'Encryption removed. Remote data is now plaintext.' }
-    } catch (e: any) {
-      this.removeResult = { success: false, message: e.message || 'Failed to remove encryption' }
-    } finally {
-      this.removingEncryption = false
-    }
-  }
-
   async doClearCloud(): Promise<void> {
+    const s3 = this.config.store.configRoam.s3
+    if (!window.confirm(`Delete the Config Roam files under ${s3.bucket}/${s3.prefix}? Roaming is turned off on this device.`)) return
     this.clearingCloud = true
     this.clearResult = null
     try {
-      await this.sync.clearRemote()
-      this.clearResult = { success: true, message: 'Cloud data cleared. You can now Push to Cloud to start fresh.' }
+      await this.roam.clearCloud()
+      this.clearResult = { success: true, message: 'Cloud data cleared; roaming is off on this device.' }
     } catch (e: any) {
       this.clearResult = { success: false, message: e.message || 'Failed to clear cloud data' }
     } finally {
       this.clearingCloud = false
     }
-  }
-
-  async doUpload(): Promise<void> {
-    if (this.confirmOverwrite) {
-      // Second click: force push
-      clearTimeout(this.confirmTimer)
-      this.confirmOverwrite = false
-      this.sync.upload(true)
-      return
-    }
-    // First click: check if there's a conflict
-    const hasRemote = await this.sync.hasRemoteChanges()
-    if (hasRemote) {
-      // Show confirm state
-      this.confirmOverwrite = true
-      this.confirmTimer = setTimeout(() => this.confirmOverwrite = false, 5000)
-    } else {
-      this.sync.upload()
-    }
-  }
-
-  async doDownload(): Promise<void> {
-    const confirmed = window.confirm(
-      'Download will overwrite your local Tabby config with remote data. Any local changes since the last sync will be lost. Continue?',
-    )
-    if (!confirmed) return
-    this.sync.download()
   }
 }

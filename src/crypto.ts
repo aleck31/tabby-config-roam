@@ -1,63 +1,45 @@
 import * as crypto from 'crypto'
+import { promisify } from 'util'
 
-const ALGORITHM = 'aes-256-gcm'
-const KEY_LENGTH = 32
+const pbkdf2 = promisify(crypto.pbkdf2)
 const IV_LENGTH = 12
-const SALT_LENGTH = 16
-const PBKDF2_ITERATIONS = 100000
+const TAG_LENGTH = 16
+const AAD = Buffer.from('tabby-config-roam:2')
 
-/** Derive a KEK from user passphrase */
-function deriveKEK(passphrase: string, salt: Buffer): Buffer {
-  return crypto.pbkdf2Sync(passphrase, salt, PBKDF2_ITERATIONS, KEY_LENGTH, 'sha256')
+export interface EncryptionParams {
+  alg: 'aes-256-gcm'
+  kdf: 'pbkdf2-sha256'
+  iterations: number
+  /** base64 */
+  salt: string
 }
 
-/** Encrypt arbitrary data with a given key */
-function encryptWithKey(data: Buffer, key: Buffer): Buffer {
+export function newEncryptionParams(): EncryptionParams {
+  return { alg: 'aes-256-gcm', kdf: 'pbkdf2-sha256', iterations: 600_000, salt: crypto.randomBytes(16).toString('base64') }
+}
+
+export function deriveKey(passphrase: string, params: EncryptionParams): Promise<Buffer> {
+  if (params.alg !== 'aes-256-gcm' || params.kdf !== 'pbkdf2-sha256') {
+    throw new Error(`Unsupported encryption ${params.alg}/${params.kdf}`)
+  }
+  return pbkdf2(passphrase, Buffer.from(params.salt, 'base64'), params.iterations, 32, 'sha256')
+}
+
+/** JSON-serialises `data` and encrypts it; returns base64 of iv | tag | ciphertext. */
+export function encryptData(data: unknown, key: Buffer): string {
   const iv = crypto.randomBytes(IV_LENGTH)
-  const cipher = crypto.createCipheriv(ALGORITHM, key, iv)
-  const encrypted = Buffer.concat([cipher.update(data), cipher.final()])
-  const authTag = cipher.getAuthTag()
-  // Format: iv(12) + authTag(16) + ciphertext
-  return Buffer.concat([iv, authTag, encrypted])
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv)
+  cipher.setAAD(AAD)
+  const ct = Buffer.concat([cipher.update(JSON.stringify(data), 'utf-8'), cipher.final()])
+  return Buffer.concat([iv, cipher.getAuthTag(), ct]).toString('base64')
 }
 
-/** Decrypt data with a given key */
-function decryptWithKey(payload: Buffer, key: Buffer): Buffer {
-  const iv = payload.subarray(0, IV_LENGTH)
-  const authTag = payload.subarray(IV_LENGTH, IV_LENGTH + 16)
-  const encrypted = payload.subarray(IV_LENGTH + 16)
-  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv)
-  decipher.setAuthTag(authTag)
-  return Buffer.concat([decipher.update(encrypted), decipher.final()])
-}
-
-/** Generate a random Data Encryption Key */
-export function generateDEK(): Buffer {
-  return crypto.randomBytes(KEY_LENGTH)
-}
-
-/** Encrypt DEK with user passphrase → stored as master.key */
-export function encryptDEK(dek: Buffer, passphrase: string): Buffer {
-  const salt = crypto.randomBytes(SALT_LENGTH)
-  const kek = deriveKEK(passphrase, salt)
-  const encrypted = encryptWithKey(dek, kek)
-  // Format: salt(16) + encrypted DEK
-  return Buffer.concat([salt, encrypted])
-}
-
-/** Decrypt DEK from master.key using user passphrase */
-export function decryptDEK(payload: Buffer, passphrase: string): Buffer {
-  const salt = payload.subarray(0, SALT_LENGTH)
-  const kek = deriveKEK(passphrase, salt)
-  return decryptWithKey(payload.subarray(SALT_LENGTH), kek)
-}
-
-/** Encrypt data using DEK (for category files) */
-export function encrypt(data: Buffer, dek: Buffer): Buffer {
-  return encryptWithKey(data, dek)
-}
-
-/** Decrypt data using DEK (for category files) */
-export function decrypt(payload: Buffer, dek: Buffer): Buffer {
-  return decryptWithKey(payload, dek)
+/** Throws when `key` is wrong or the payload was tampered with. */
+export function decryptData(payload: string, key: Buffer): any {
+  const buf = Buffer.from(payload, 'base64')
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, buf.subarray(0, IV_LENGTH))
+  decipher.setAAD(AAD)
+  decipher.setAuthTag(buf.subarray(IV_LENGTH, IV_LENGTH + TAG_LENGTH))
+  const pt = Buffer.concat([decipher.update(buf.subarray(IV_LENGTH + TAG_LENGTH)), decipher.final()])
+  return JSON.parse(pt.toString('utf-8'))
 }

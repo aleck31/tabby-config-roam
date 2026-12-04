@@ -7,30 +7,38 @@ export interface SyncCategory {
 export const SYNC_CATEGORIES: SyncCategory[] = [
   {
     id: 'profiles',
-    label: 'Profiles (SSH, Serial, Local Shell connections)',
+    label: 'SSH, Serial, Local Shell connections and groups',
     fields: ['profiles', 'groups', 'profileDefaults', 'profileBlacklist', 'defaultQuickConnectProvider'],
   },
   {
     id: 'vault',
-    label: 'Vault (Private keys, passwords)',
+    label: 'Private keys, passwords',
     fields: ['vault', 'encrypted'],
   },
   {
     id: 'appearance',
-    label: 'Appearance (Theme, font, hotkeys, language)',
+    label: 'Theme, font, hotkeys, language',
     fields: ['appearance', 'terminal', 'hotkeys', 'accessibility', 'globalHotkey', 'language'],
   },
   {
     id: 'ssh',
-    label: 'SSH Settings (Known hosts, agent config)',
+    label: 'Known hosts',
     fields: ['ssh'],
   },
   {
     id: 'app',
-    label: 'App Settings (Updates, plugins, hacks)',
-    fields: ['recoverTabs', 'enableAnalytics', 'enableWelcomeTab', 'electronFlags', 'enableAutomaticUpdates', 'hideTray', 'enableExperimentalFeatures', 'hacks', 'pluginBlacklist', 'commandBlacklist', 'providerBlacklist'],
+    label: 'Updates, welcome tab, plugin and provider lists',
+    fields: ['recoverTabs', 'enableAnalytics', 'enableWelcomeTab', 'enableAutomaticUpdates', 'hideTray', 'enableExperimentalFeatures', 'pluginBlacklist', 'commandBlacklist', 'providerBlacklist'],
   },
 ]
 
-// Fields that should never be synced
-export const EXCLUDED_FIELDS = ['version', 'configSync', 'configRoam']
+/** Machine-specific or plugin-internal fields; never read from nor written to the cloud. */
+export const DEVICE_ONLY_FIELDS = ['version', 'configSync', 'configRoam', 'electronFlags', 'hacks']
+
+/** Shared fields roamed by a device with the given category switches. */
+export function roamedFields(enabled: Record<string, boolean>): string[] {
+  return SYNC_CATEGORIES
+    .filter(c => enabled[c.id])
+    .flatMap(c => c.fields)
+    .filter(f => !DEVICE_ONLY_FIELDS.includes(f))
+}

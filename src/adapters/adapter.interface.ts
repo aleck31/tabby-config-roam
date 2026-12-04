@@ -1,41 +1,26 @@
-export interface CategoryEntry {
-  /** sha256 hex of plaintext yaml content */
-  hash: string
-  /** Date.now() at upload time */
-  timestamp: number
-  /** deviceId that produced this version */
-  deviceId: string
+export type GetResult =
+  | { kind: 'ok'; body: Buffer; etag: string }
+  | { kind: 'not-modified' }
+  | { kind: 'missing' }
+
+export type PutCondition = { ifMatch: string } | { ifNoneMatch: '*' }
+
+/** The cloud document changed since the ETag the write was based on. */
+export class PreconditionFailed extends Error {
+  constructor() {
+    super('Cloud config changed during the write')
+  }
 }
 
-/**
- * Authoritative state of the remote sync prefix. Written last during upload
- * to give a near-atomic view of which category versions belong together.
- */
-export interface Manifest {
-  /** schema version of the manifest itself */
-  version: number
-  /** monotonically increasing counter, bumped each successful upload */
-  revision: number
-  /** true when category files are encrypted with master.key */
-  encrypted: boolean
-  /** last device that wrote the manifest */
-  deviceId: string
-  /** Date.now() of the manifest write */
-  updatedAt: number
-  categories: Record<string, CategoryEntry>
-}
-
-export interface SyncAdapter {
-  upload(categoryId: string, data: Buffer): Promise<void>
-  download(categoryId: string): Promise<Buffer | null>
-  uploadMasterKey(data: Buffer): Promise<void>
-  downloadMasterKey(): Promise<Buffer | null>
-  deleteMasterKey(): Promise<void>
-  deleteObject(key: string): Promise<void>
-  deleteManifest(): Promise<void>
-  uploadManifest(manifest: Manifest): Promise<void>
-  downloadManifest(): Promise<Manifest | null>
-  /** Probe read access without throwing on 404. Used by Test Connection. */
-  probeReadAccess(): Promise<void>
-  writeTestFile(): Promise<void>
+/** Storage for the single cloud document of one prefix. */
+export interface RoamStore {
+  /** False once the store rejected conditional writes; writes then fall back to last-writer-wins. */
+  readonly conditionalWrites: boolean
+  get(ifNoneMatch?: string): Promise<GetResult>
+  /** Returns the new ETag; throws PreconditionFailed when the condition does not hold. */
+  put(body: Buffer, condition: PutCondition): Promise<string>
+  /** Deletes every object this plugin writes under the prefix, including v0.4 files. */
+  deleteAll(): Promise<void>
+  /** Verifies write and read access. */
+  test(): Promise<void>
 }

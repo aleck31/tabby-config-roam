@@ -1,0 +1,122 @@
+import { createHash } from 'crypto'
+
+/** Flat view of shared config: `field`, `field.subKey` or `field#itemId` → value. */
+export type KeyMap = Map<string, unknown>
+export type HashMap = Record<string, string>
+
+/** Objects merged as one value: splitting them would mix halves of an encrypted blob. */
+const ATOMIC_FIELDS = ['vault']
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)
+}
+
+function isIdArray(v: unknown): v is { id: string }[] {
+  if (!Array.isArray(v) || !v.length) return false
+  if (!v.every(i => isPlainObject(i) && typeof i.id === 'string')) return false
+  return new Set(v.map(i => i.id)).size === v.length
+}
+
+export function explode(config: Record<string, any>, fields: string[]): KeyMap {
+  const out: KeyMap = new Map()
+  for (const f of fields) {
+    const v = config[f]
+    if (v === undefined) continue
+    if (!ATOMIC_FIELDS.includes(f) && isIdArray(v)) {
+      for (const item of v) out.set(`${f}#${item.id}`, item)
+    } else if (!ATOMIC_FIELDS.includes(f) && isPlainObject(v) && Object.keys(v).length) {
+      for (const [k, sub] of Object.entries(v)) {
+        if (sub !== undefined) out.set(`${f}.${k}`, sub)
+      }
+    } else {
+      out.set(f, v)
+    }
+  }
+  return out
+}
+
+/** Writes the merged keys of `fields` into `target`; id-arrays keep the item order of `orderFrom`, in turn. */
+export function applyKeys(target: Record<string, any>, merged: KeyMap, fields: string[], ...orderFrom: Record<string, any>[]): void {
+  for (const f of fields) {
+    const subs: [string, unknown][] = []
+    const items = new Map<string, unknown>()
+    for (const [k, v] of merged) {
+      if (k.startsWith(`${f}.`)) subs.push([k.slice(f.length + 1), v])
+      else if (k.startsWith(`${f}#`)) items.set(k.slice(f.length + 1), v)
+    }
+    if (items.size) {
+      const order = new Set<string>()
+      for (const src of orderFrom) {
+        for (const it of Array.isArray(src[f]) ? src[f] : []) {
+          if (items.has(it?.id)) order.add(it.id)
+        }
+      }
+      for (const id of items.keys()) order.add(id)
+      target[f] = [...order].map(id => items.get(id))
+    } else if (subs.length) {
+      target[f] = Object.fromEntries(subs)
+    } else if (merged.has(f)) {
+      target[f] = merged.get(f)
+    } else {
+      delete target[f]
+    }
+  }
+}
+
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
+  if (isPlainObject(v)) {
+    return `{${Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
+  }
+  return JSON.stringify(v) ?? 'null'
+}
+
+export function hashValue(v: unknown): string {
+  return createHash('sha256').update(stable(v)).digest('hex').slice(0, 32)
+}
+
+export function hashAll(m: KeyMap): HashMap {
+  const out: HashMap = {}
+  for (const [k, v] of m) out[k] = hashValue(v)
+  return out
+}
+
+/** Number of keys whose hash differs between `a` and `b`, counting keys missing on one side. */
+export function diffCount(a: HashMap, b: HashMap): number {
+  let n = 0
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (a[k] !== b[k]) n++
+  }
+  return n
+}
+
+export interface MergeResult {
+  merged: KeyMap
+  /** Keys changed on both sides since `base`; the remote value was kept. */
+  conflicts: string[]
+}
+
+/** Three-way merge per key; a key changed on both sides takes the remote value. A null base means no common ancestor. */
+export function merge3(base: HashMap | null, local: KeyMap, remote: KeyMap): MergeResult {
+  const lh = hashAll(local)
+  const rh = hashAll(remote)
+  const merged: KeyMap = new Map()
+  const conflicts: string[] = []
+  for (const k of new Set([...local.keys(), ...remote.keys()])) {
+    const l = lh[k]
+    const r = rh[k]
+    const b = base?.[k]
+    let take: 'local' | 'remote'
+    if (l === r || r === b) {
+      take = 'local'
+    } else if (l === b) {
+      take = 'remote'
+    } else {
+      take = 'remote'
+      conflicts.push(k)
+    }
+    const src = take === 'local' ? local : remote
+    if (src.has(k)) merged.set(k, src.get(k))
+  }
+  return { merged, conflicts }
+}

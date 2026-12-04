@@ -1,0 +1,222 @@
+import * as cryptoModule from '../src/crypto'
+import { RoamEngine, RoamState } from '../src/engine'
+import { RoamStore, GetResult, PutCondition, PreconditionFailed } from '../src/adapters/adapter.interface'
+
+// Production iteration counts make each key derivation take ~0.5 s.
+jest.spyOn(cryptoModule, 'newEncryptionParams').mockImplementation(() => ({
+  alg: 'aes-256-gcm', kdf: 'pbkdf2-sha256', iterations: 1000, salt: Math.random().toString(36),
+}))
+
+class MemoryStore implements RoamStore {
+  conditionalWrites = true
+  body: Buffer | null = null
+  etag = ''
+  puts = 0
+  /** Runs once just before the next write is checked, to let another device win the race. */
+  beforePut: (() => Promise<void>) | null = null
+  private n = 0
+
+  async get(ifNoneMatch?: string): Promise<GetResult> {
+    if (!this.body) return { kind: 'missing' }
+    if (ifNoneMatch && ifNoneMatch === this.etag) return { kind: 'not-modified' }
+    return { kind: 'ok', body: this.body, etag: this.etag }
+  }
+
+  async put(body: Buffer, condition: PutCondition): Promise<string> {
+    const hook = this.beforePut
+    this.beforePut = null
+    await hook?.()
+    if ('ifMatch' in condition ? condition.ifMatch !== this.etag : this.body) throw new PreconditionFailed()
+    this.puts++
+    this.body = body
+    this.etag = `"${++this.n}"`
+    return this.etag
+  }
+
+  async deleteAll(): Promise<void> {
+    this.body = null
+    this.etag = ''
+  }
+
+  async test(): Promise<void> {}
+
+  doc(): any {
+    return JSON.parse(this.body!.toString())
+  }
+}
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
+
+class Device {
+  state: RoamState | null = null
+  passphrase = ''
+  categories: Record<string, boolean> = { profiles: true, vault: true, appearance: true, ssh: true, app: true }
+  writes = 0
+  engine: RoamEngine
+
+  constructor(name: string, store: MemoryStore, public config: Record<string, any>) {
+    this.engine = new RoamEngine(store, { load: () => this.state, save: s => { this.state = s } }, {
+      hostname: name,
+      readLocal: () => clone(this.config),
+      writeLocal: async c => {
+        this.config = clone(c)
+        this.writes++
+      },
+      categories: () => this.categories,
+      passphrase: () => this.passphrase,
+      storePassphrase: p => { this.passphrase = p },
+      log: () => undefined,
+      notify: () => undefined,
+    })
+  }
+
+  sync(): Promise<void> {
+    return this.engine.reconcile()
+  }
+}
+
+function setup() {
+  const store = new MemoryStore()
+  const a = new Device('A', store, {
+    profiles: [{ id: 'p1', name: 'prod' }],
+    hotkeys: { copy: ['⌘-C'] },
+    electronFlags: [['a']],
+    configRoam: { enabled: true },
+  })
+  const b = new Device('B', store, {
+    profiles: [{ id: 'p2', name: 'dev' }],
+    hotkeys: { copy: ['Ctrl-C'] },
+    electronFlags: [['b']],
+  })
+  return { store, a, b }
+}
+
+async function converged() {
+  const s = setup()
+  await s.a.sync()
+  await s.b.sync()
+  await s.a.sync()
+  return s
+}
+
+describe('RoamEngine', () => {
+  it('seeds the cloud from the first device; a joining device takes cloud values and adds its own keys', async () => {
+    const { store, a, b } = await converged()
+    expect(b.config.profiles.map((p: any) => p.id)).toEqual(['p1', 'p2'])
+    expect(b.config.hotkeys.copy).toEqual(['⌘-C'])
+    expect(b.config.electronFlags).toEqual([['b']])
+    expect(a.config.profiles.map((p: any) => p.id)).toEqual(['p1', 'p2'])
+    expect(store.doc().data.electronFlags).toBeUndefined()
+    expect(store.doc().data.configRoam).toBeUndefined()
+    expect(a.engine.status).toBe('synced')
+  })
+
+  it('does not write again once devices agree', async () => {
+    const { store, a, b } = await converged()
+    const puts = store.puts
+    const writes = [a.writes, b.writes]
+    for (let i = 0; i < 3; i++) {
+      await a.sync()
+      await b.sync()
+    }
+    expect(store.puts).toBe(puts)
+    expect([a.writes, b.writes]).toEqual(writes)
+  })
+
+  it('keeps concurrent edits to different keys from both devices', async () => {
+    const { a, b } = await converged()
+    a.config.profiles[0].name = 'prod-renamed'
+    b.config.hotkeys.paste = ['Ctrl-V']
+    await a.sync()
+    await b.sync()
+    await a.sync()
+    for (const d of [a, b]) {
+      expect(d.config.profiles[0].name).toBe('prod-renamed')
+      expect(d.config.hotkeys.paste).toEqual(['Ctrl-V'])
+    }
+  })
+
+  it('keeps the cloud value when both devices change the same key', async () => {
+    const { a, b } = await converged()
+    a.config.hotkeys.copy = ['A']
+    b.config.hotkeys.copy = ['B']
+    await a.sync()
+    await b.sync()
+    expect(b.config.hotkeys.copy).toEqual(['A'])
+  })
+
+  it('redoes the merge when another device writes between read and write', async () => {
+    const { store, a, b } = await converged()
+    a.config.hotkeys.paste = ['A-V']
+    b.config.profiles.push({ id: 'p3', name: 'staging' })
+    store.beforePut = () => a.sync()
+    await b.sync()
+    expect(b.engine.status).toBe('synced')
+    expect(b.config.hotkeys.paste).toEqual(['A-V'])
+    expect(store.doc().data.profiles.map((p: any) => p.id)).toEqual(['p1', 'p2', 'p3'])
+    expect(store.doc().data.hotkeys.paste).toEqual(['A-V'])
+  })
+
+  it('propagates a deleted profile', async () => {
+    const { a, b } = await converged()
+    a.config.profiles = a.config.profiles.filter((p: any) => p.id !== 'p2')
+    await a.sync()
+    await b.sync()
+    expect(b.config.profiles.map((p: any) => p.id)).toEqual(['p1'])
+  })
+
+  it('leaves an opted-out category local and preserves it in the cloud', async () => {
+    const { store, a, b } = await converged()
+    b.categories = { ...b.categories, appearance: false }
+    b.config.hotkeys.copy = ['B-local']
+    a.config.hotkeys.copy = ['A-cloud']
+    a.config.profiles[0].name = 'from-A'
+    await a.sync()
+    await b.sync()
+    expect(b.config.hotkeys.copy).toEqual(['B-local'])
+    expect(b.config.profiles[0].name).toBe('from-A')
+    expect(store.doc().data.hotkeys.copy).toEqual(['A-cloud'])
+  })
+
+  it('re-seeds an emptied cloud instead of deleting local settings', async () => {
+    const { store, a, b } = await converged()
+    await a.engine.clearCloud()
+    await b.sync()
+    expect(b.config.profiles.map((p: any) => p.id)).toEqual(['p1', 'p2'])
+    expect(store.doc().data.profiles).toHaveLength(2)
+  })
+
+  it('locks a device without the passphrase until it unlocks, and follows encryption removal', async () => {
+    const { store, a, b } = setup()
+    a.passphrase = 'correct horse'
+    await a.sync()
+    expect(store.doc().encryption).not.toBeNull()
+    expect(store.body!.toString()).not.toContain('prod')
+
+    await b.sync()
+    expect(b.engine.status).toBe('locked')
+    expect(b.writes).toBe(0)
+    await expect(b.engine.unlock('wrong pass')).rejects.toThrow('does not match')
+    await b.engine.unlock('correct horse')
+    expect(b.engine.status).toBe('synced')
+    expect(b.config.profiles.map((p: any) => p.id)).toEqual(['p1', 'p2'])
+
+    await a.engine.setEncryption('')
+    expect(store.doc().encryption).toBeNull()
+    await b.sync()
+    expect(b.engine.status).toBe('synced')
+    expect(b.passphrase).toBe('')
+  })
+
+  it('asks other devices for the new passphrase after a change', async () => {
+    const { a, b } = setup()
+    a.passphrase = b.passphrase = 'first pass'
+    await a.sync()
+    await b.sync()
+    await a.engine.setEncryption('second pass')
+    await b.sync()
+    expect(b.engine.status).toBe('locked')
+    await b.engine.unlock('second pass')
+    expect(b.engine.status).toBe('synced')
+  })
+})

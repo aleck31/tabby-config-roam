@@ -1,6 +1,6 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, PutObjectCommandInput } from '@aws-sdk/client-s3'
 import { NodeHttpHandler } from '@smithy/node-http-handler'
-import { SyncAdapter, Manifest } from './adapter.interface'
+import { RoamStore, GetResult, PutCondition, PreconditionFailed } from './adapter.interface'
 
 export interface S3Config {
   region: string
@@ -11,132 +11,92 @@ export interface S3Config {
   endpoint?: string
 }
 
-export class S3Adapter implements SyncAdapter {
+const DOC = 'config.json'
+const README = 'README.txt'
+const LEGACY_V04 = ['manifest.json', 'master.key', 'profiles.enc', 'vault.enc', 'appearance.enc', 'ssh.enc', 'app.enc']
+
+function status(e: any): number | undefined {
+  return e?.$metadata?.httpStatusCode
+}
+
+export class S3Adapter implements RoamStore {
+  conditionalWrites = true
   private client: S3Client
+  private prefix: string
 
   constructor(private config: S3Config) {
+    this.prefix = !config.prefix || config.prefix.endsWith('/') ? config.prefix || '' : `${config.prefix}/`
     this.client = new S3Client({
-      region: config.region,
-      credentials: {
-        accessKeyId: config.accessKeyId,
-        secretAccessKey: config.secretAccessKey,
-      },
+      region: config.region || 'us-east-1',
+      credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
       requestHandler: new NodeHttpHandler(),
-      ...(config.endpoint ? { endpoint: config.endpoint, forcePathStyle: true } : {}),
+      // Third-party S3 stores often reject the SDK's default flexible checksums.
+      ...config.endpoint
+        ? { endpoint: config.endpoint, forcePathStyle: true, requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' }
+        : {},
     })
   }
 
-  private getKey(categoryId: string): string {
-    return `${this.normalizePrefix()}${categoryId}.enc`
+  private key(name: string): string {
+    return this.prefix + name
   }
 
-  private getMasterKeyPath(): string {
-    return `${this.normalizePrefix()}master.key`
-  }
-
-  private getManifestPath(): string {
-    return `${this.normalizePrefix()}manifest.json`
-  }
-
-  private normalizePrefix(): string {
-    return this.config.prefix.endsWith('/') ? this.config.prefix : this.config.prefix + '/'
-  }
-
-  private async getBytes(key: string): Promise<Buffer | null> {
+  async get(ifNoneMatch?: string): Promise<GetResult> {
     try {
-      const response = await this.client.send(new GetObjectCommand({
-        Bucket: this.config.bucket,
-        Key: key,
-      }))
-      const body = await response.Body!.transformToByteArray()
-      return Buffer.from(body)
+      const r = await this.client.send(new GetObjectCommand({ Bucket: this.config.bucket, Key: this.key(DOC), IfNoneMatch: ifNoneMatch }))
+      return { kind: 'ok', body: Buffer.from(await r.Body!.transformToByteArray()), etag: r.ETag ?? '' }
     } catch (e: any) {
-      if (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) return null
+      if (status(e) === 304) return { kind: 'not-modified' }
+      if (e.name === 'NoSuchKey' || status(e) === 404) return { kind: 'missing' }
       throw e
     }
   }
 
-  async writeTestFile(): Promise<void> {
-    await this.client.send(new PutObjectCommand({
+  async put(body: Buffer, condition: PutCondition): Promise<string> {
+    const input: PutObjectCommandInput = {
       Bucket: this.config.bucket,
-      Key: `${this.normalizePrefix()}README.txt`,
-      Body: `This directory is used by tabby-config-roam to sync Tabby terminal settings.\nDo not delete or modify files here manually.\nCreated at ${new Date().toISOString()}`,
-      ContentType: 'text/plain',
-    }))
-  }
-
-  async probeReadAccess(): Promise<void> {
-    // HEAD on the manifest path: 404 is fine (first-time setup), only auth errors throw.
-    try {
-      await this.client.send(new HeadObjectCommand({
-        Bucket: this.config.bucket,
-        Key: this.getManifestPath(),
-      }))
-    } catch (e: any) {
-      if (e.name === 'NotFound' || e.$metadata?.httpStatusCode === 404) return
-      throw e
-    }
-  }
-
-  async uploadMasterKey(data: Buffer): Promise<void> {
-    await this.client.send(new PutObjectCommand({
-      Bucket: this.config.bucket,
-      Key: this.getMasterKeyPath(),
-      Body: data,
-      ContentType: 'application/octet-stream',
-    }))
-  }
-
-  async downloadMasterKey(): Promise<Buffer | null> {
-    return this.getBytes(this.getMasterKeyPath())
-  }
-
-  async deleteMasterKey(): Promise<void> {
-    await this.client.send(new DeleteObjectCommand({
-      Bucket: this.config.bucket,
-      Key: this.getMasterKeyPath(),
-    }))
-  }
-
-  async deleteObject(key: string): Promise<void> {
-    await this.client.send(new DeleteObjectCommand({
-      Bucket: this.config.bucket,
-      Key: `${this.normalizePrefix()}${key}`,
-    }))
-  }
-
-  async deleteManifest(): Promise<void> {
-    await this.client.send(new DeleteObjectCommand({
-      Bucket: this.config.bucket,
-      Key: this.getManifestPath(),
-    }))
-  }
-
-  async upload(categoryId: string, data: Buffer): Promise<void> {
-    await this.client.send(new PutObjectCommand({
-      Bucket: this.config.bucket,
-      Key: this.getKey(categoryId),
-      Body: data,
-      ContentType: 'application/octet-stream',
-    }))
-  }
-
-  async download(categoryId: string): Promise<Buffer | null> {
-    return this.getBytes(this.getKey(categoryId))
-  }
-
-  async uploadManifest(manifest: Manifest): Promise<void> {
-    await this.client.send(new PutObjectCommand({
-      Bucket: this.config.bucket,
-      Key: this.getManifestPath(),
-      Body: JSON.stringify(manifest, null, 2),
+      Key: this.key(DOC),
+      Body: body,
       ContentType: 'application/json',
       CacheControl: 'no-cache',
-    }))
+    }
+    if (this.conditionalWrites) {
+      if ('ifMatch' in condition) {
+        if (condition.ifMatch) input.IfMatch = condition.ifMatch
+      } else {
+        input.IfNoneMatch = '*'
+      }
+    }
+    try {
+      const r = await this.client.send(new PutObjectCommand(input))
+      return r.ETag ?? ''
+    } catch (e: any) {
+      if (status(e) === 412 || status(e) === 409) throw new PreconditionFailed()
+      if (this.conditionalWrites && (status(e) === 501 || e.name === 'NotImplemented')) {
+        this.conditionalWrites = false
+        return this.put(body, condition)
+      }
+      throw e
+    }
   }
 
-  async downloadManifest(): Promise<Manifest | null> {
-    const bytes = await this.getBytes(this.getManifestPath())
-    return bytes ? JSON.parse(bytes.toString('utf-8')) : null
+  async deleteAll(): Promise<void> {
+    for (const name of [DOC, README, ...LEGACY_V04]) {
+      await this.client.send(new DeleteObjectCommand({ Bucket: this.config.bucket, Key: this.key(name) }))
+    }
+  }
+
+  async test(): Promise<void> {
+    await this.client.send(new PutObjectCommand({
+      Bucket: this.config.bucket,
+      Key: this.key(README),
+      Body: 'This prefix holds the Tabby config roamed by tabby-config-roam (config.json). Do not edit it by hand.\n',
+      ContentType: 'text/plain',
+    }))
+    try {
+      await this.client.send(new HeadObjectCommand({ Bucket: this.config.bucket, Key: this.key(DOC) }))
+    } catch (e: any) {
+      if (status(e) !== 404 && e.name !== 'NotFound') throw e
+    }
   }
 }

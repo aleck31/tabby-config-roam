@@ -1,0 +1,309 @@
+import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
+import { roamedFields } from './categories'
+import { explode, applyKeys, hashAll, merge3, diffCount, HashMap } from './keyspace'
+import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
+
+export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'error'
+
+interface Envelope {
+  format: 'tabby-config-roam'
+  version: 2
+  updatedAt: string
+  updatedBy: string
+  encryption: EncryptionParams | null
+  data: Record<string, any> | string
+}
+
+/** What this device last agreed with the cloud on. */
+export interface RoamState {
+  etag: string
+  base: HashMap
+  encrypted: boolean
+}
+
+export interface StateStore {
+  load(): RoamState | null
+  save(state: RoamState | null): void
+}
+
+export interface CloudInfo {
+  updatedBy: string
+  updatedAt: string
+}
+
+export interface EngineHost {
+  readonly hostname: string
+  readLocal(): Record<string, any>
+  writeLocal(config: Record<string, any>): Promise<void>
+  categories(): Record<string, boolean>
+  passphrase(): string
+  storePassphrase(passphrase: string): void
+  log(message: string, level?: 'info' | 'success' | 'error'): void
+  notify(message: string): void
+}
+
+/** The cloud config is encrypted and this device cannot open it. */
+export class LockedError extends Error {}
+
+interface Remote extends CloudInfo {
+  etag: string
+  encryption: EncryptionParams | null
+  data: Record<string, any>
+}
+
+const NETWORK_CODES = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN']
+
+function isNetworkError(e: any): boolean {
+  return !e?.$metadata?.httpStatusCode && (NETWORK_CODES.includes(e?.code) || e?.name === 'TimeoutError')
+}
+
+/** Base entries that belong to the currently roamed fields. */
+function onlyFields(base: HashMap, fields: string[]): HashMap {
+  return Object.fromEntries(Object.entries(base).filter(([k]) => fields.includes(k.split(/[.#]/, 1)[0])))
+}
+
+function sameEncryption(a: EncryptionParams | null, b: EncryptionParams | null): boolean {
+  return a === b || (!!a && !!b && a.salt === b.salt && a.iterations === b.iterations)
+}
+
+function parseEnvelope(body: Buffer): Envelope {
+  const env = JSON.parse(body.toString('utf-8'))
+  if (env?.format !== 'tabby-config-roam' || env.version !== 2) {
+    throw new Error('The cloud object is not a Config Roam v2 document')
+  }
+  return env
+}
+
+/** Reconciles the local Tabby config with the single cloud document. All operations run one at a time. */
+export class RoamEngine {
+  status: RoamStatus = 'idle'
+  message = ''
+  lastCheckedAt: Date | null = null
+  /** Cloud encryption state as last seen; null until the first successful read or when the cloud is empty. */
+  cloudEncrypted: boolean | null = null
+  lastChange: CloudInfo | null = null
+  /** Local keys not yet in the cloud, as of the last attempt. */
+  pending = 0
+
+  private remote: Remote | null = null
+  private chain: Promise<unknown> = Promise.resolve()
+  private queued: Promise<void> | null = null
+  private keyCache: { passphrase: string; salt: string; iterations: number; key: Buffer } | null = null
+  private newParams: EncryptionParams | null = null
+  private lastFailure = ''
+
+  constructor(private store: RoamStore, private state: StateStore, private host: EngineHost) {}
+
+  get conditionalWrites(): boolean {
+    return this.store.conditionalWrites
+  }
+
+  /** Requests made while a reconcile is waiting to start share it, so no change is left behind. */
+  reconcile(): Promise<void> {
+    if (!this.queued) {
+      const run = this.chain.then(() => {
+        this.queued = null
+        return this.sync().catch(() => undefined)
+      })
+      this.queued = run
+      this.chain = run
+    }
+    return this.queued
+  }
+
+  /** Verifies `passphrase` against the cloud document, stores it and reconciles. */
+  unlock(passphrase: string): Promise<void> {
+    return this.exclusive(async () => {
+      const res = await this.store.get()
+      if (res.kind !== 'ok') throw new Error('The cloud has no config yet')
+      const env = parseEnvelope(res.body)
+      if (env.encryption) {
+        const key = await this.key(passphrase, env.encryption)
+        try {
+          decryptData(env.data as string, key)
+        } catch {
+          throw new Error('Passphrase does not match the cloud config.')
+        }
+      }
+      this.host.storePassphrase(passphrase)
+      await this.sync()
+    })
+  }
+
+  /** Rewrites the cloud document encrypted with `passphrase`, or in plaintext when it is empty. */
+  setEncryption(passphrase: string): Promise<void> {
+    return this.exclusive(async () => {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await this.sync()
+        const remote = this.remote!
+        const encryption = passphrase ? newEncryptionParams() : null
+        let etag: string
+        try {
+          etag = await this.store.put(await this.seal(remote.data, encryption, passphrase), { ifMatch: remote.etag })
+        } catch (e) {
+          if (e instanceof PreconditionFailed) continue
+          throw e
+        }
+        this.host.storePassphrase(passphrase)
+        this.remote = { ...remote, etag, encryption, updatedBy: this.host.hostname, updatedAt: new Date().toISOString() }
+        this.cloudEncrypted = !!encryption
+        const saved = this.state.load()
+        this.state.save({ etag, base: saved?.base ?? {}, encrypted: !!encryption })
+        this.host.log(encryption ? 'Cloud config encrypted with the new passphrase' : 'Encryption removed; the cloud config is plaintext', 'success')
+        return
+      }
+      throw new Error('The cloud config keeps changing; try again.')
+    })
+  }
+
+  /** Deletes the cloud document; the next reconcile treats this device as joining an empty cloud. */
+  clearCloud(): Promise<void> {
+    return this.exclusive(async () => {
+      await this.store.deleteAll()
+      this.state.save(null)
+      this.remote = null
+      this.cloudEncrypted = null
+      this.lastChange = null
+      this.host.log('Cloud data cleared', 'success')
+    })
+  }
+
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn)
+    this.chain = run.catch(() => undefined)
+    return run
+  }
+
+  private async sync(): Promise<void> {
+    this.status = 'syncing'
+    try {
+      for (let conflicts = 0; await this.pass();) {
+        if (++conflicts >= 5) throw new Error('The cloud config keeps changing; retrying on the next check.')
+      }
+      this.status = 'synced'
+      this.message = ''
+      this.lastFailure = ''
+    } catch (e: any) {
+      this.status = e instanceof LockedError ? 'locked' : isNetworkError(e) ? 'offline' : 'error'
+      this.message = e?.message || String(e)
+      const failure = `${this.status}: ${this.message}`
+      if (failure !== this.lastFailure) this.host.log(this.message, 'error')
+      this.lastFailure = failure
+      throw e
+    } finally {
+      this.lastCheckedAt = new Date()
+    }
+  }
+
+  /** One reconcile attempt; returns true when the write lost a race and the attempt must be redone. */
+  private async pass(): Promise<boolean> {
+    const fields = roamedFields(this.host.categories())
+    const localConfig = this.host.readLocal()
+    const local = explode(localConfig, fields)
+    const localHashes = hashAll(local)
+    const saved = this.state.load()
+    this.pending = diffCount(localHashes, onlyFields(saved?.base ?? {}, fields))
+
+    const cached = this.remote && saved && this.remote.etag && this.remote.etag === saved.etag ? this.remote : null
+    const res = await this.store.get(cached?.etag)
+    const remote = res.kind === 'not-modified' ? cached : res.kind === 'missing' ? null : await this.open(res.body, res.etag)
+    this.remote = remote
+    this.cloudEncrypted = remote ? !!remote.encryption : null
+    this.lastChange = remote
+
+    const remoteKeys = explode(remote?.data ?? {}, fields)
+    const remoteHashes = hashAll(remoteKeys)
+    // An emptied cloud is a fresh start, not a deletion of every key.
+    const { merged, conflicts } = merge3(remote ? saved?.base ?? null : null, local, remoteKeys)
+    const mergedHashes = hashAll(merged)
+    if (!saved && remote) {
+      this.host.log(`Joined the cloud config last changed by ${remote.updatedBy}`)
+    } else if (saved && conflicts.length) {
+      this.host.log(`This device and ${remote!.updatedBy} both changed ${conflicts.join(', ')}; kept the cloud value.`)
+    }
+
+    const toLocal = diffCount(mergedHashes, localHashes)
+    if (toLocal && remote) {
+      const next = { ...localConfig }
+      applyKeys(next, merged, fields, remote.data, localConfig)
+      await this.host.writeLocal(next)
+      // Until the push below lands, the cloud state is what both sides agree on.
+      this.state.save({ etag: remote.etag, base: remoteHashes, encrypted: !!remote.encryption })
+      this.host.log(`Applied ${toLocal} change(s) from ${remote.updatedBy}`, 'success')
+      this.host.notify(`Config updated from ${remote.updatedBy}`)
+    }
+
+    const encryption = this.targetEncryption(remote, saved)
+    const toCloud = diffCount(mergedHashes, remoteHashes)
+    if (!remote || toCloud || !sameEncryption(encryption, remote.encryption)) {
+      const data = { ...remote?.data ?? {} }
+      applyKeys(data, merged, fields, remote?.data ?? {}, localConfig)
+      let etag: string
+      try {
+        etag = await this.store.put(await this.seal(data, encryption, this.host.passphrase()), remote ? { ifMatch: remote.etag } : { ifNoneMatch: '*' })
+      } catch (e) {
+        if (e instanceof PreconditionFailed) return true
+        throw e
+      }
+      if (!this.store.conditionalWrites) this.host.log('This storage does not support conditional writes; concurrent edits fall back to last-writer-wins.', 'error')
+      this.remote = { etag, encryption, data, updatedBy: this.host.hostname, updatedAt: new Date().toISOString() }
+      this.cloudEncrypted = !!encryption
+      this.lastChange = this.remote
+      this.state.save({ etag, base: mergedHashes, encrypted: !!encryption })
+      this.host.log(remote ? `Uploaded ${toCloud} change(s)` : 'Cloud config created from this device', 'success')
+    } else if (!toLocal && (saved?.etag !== remote.etag || diffCount(saved.base, mergedHashes))) {
+      this.state.save({ etag: remote.etag, base: mergedHashes, encrypted: !!remote.encryption })
+    }
+    this.pending = 0
+    return false
+  }
+
+  /** The cloud's encryption state wins, except that a passphrase set while roaming was off encrypts the next write. */
+  private targetEncryption(remote: Remote | null, saved: RoamState | null): EncryptionParams | null {
+    if (remote?.encryption) return remote.encryption
+    const passphrase = this.host.passphrase()
+    if (!passphrase) return null
+    if (remote && saved?.encrypted) {
+      this.host.storePassphrase('')
+      this.host.log(`${remote.updatedBy} removed encryption; cleared this device's passphrase.`)
+      return null
+    }
+    this.newParams ??= newEncryptionParams()
+    return this.newParams
+  }
+
+  private async open(body: Buffer, etag: string): Promise<Remote> {
+    const env = parseEnvelope(body)
+    let data = env.data
+    if (env.encryption) {
+      const passphrase = this.host.passphrase()
+      if (!passphrase) throw new LockedError('The cloud config is encrypted. Enter its passphrase to roam on this device.')
+      try {
+        data = decryptData(env.data as string, await this.key(passphrase, env.encryption))
+      } catch {
+        throw new LockedError('This device\'s passphrase does not match the cloud config. It may have been changed on another device.')
+      }
+    }
+    return { etag, encryption: env.encryption, data: data as Record<string, any>, updatedBy: env.updatedBy, updatedAt: env.updatedAt }
+  }
+
+  private async seal(data: Record<string, any>, encryption: EncryptionParams | null, passphrase: string): Promise<Buffer> {
+    const env: Envelope = {
+      format: 'tabby-config-roam',
+      version: 2,
+      updatedAt: new Date().toISOString(),
+      updatedBy: this.host.hostname,
+      encryption,
+      data: encryption ? encryptData(data, await this.key(passphrase, encryption)) : data,
+    }
+    return Buffer.from(JSON.stringify(env, null, 2), 'utf-8')
+  }
+
+  private async key(passphrase: string, params: EncryptionParams): Promise<Buffer> {
+    const c = this.keyCache
+    if (c && c.passphrase === passphrase && c.salt === params.salt && c.iterations === params.iterations) return c.key
+    const key = await deriveKey(passphrase, params)
+    this.keyCache = { passphrase, salt: params.salt, iterations: params.iterations, key }
+    return key
+  }
+}

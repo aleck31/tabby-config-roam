@@ -6,7 +6,7 @@ import { SettingsTabProvider } from 'tabby-settings'
 import { SyncConfigProvider } from './config'
 import { SyncSettingsTabProvider } from './settings.tab'
 import { SyncSettingsComponent } from './components/settings.component'
-import { SyncService } from './sync.service'
+import { RoamService } from './roam.service'
 
 @NgModule({
   imports: [CommonModule, FormsModule],
@@ -14,11 +14,9 @@ import { SyncService } from './sync.service'
   providers: [
     { provide: ConfigProvider, useClass: SyncConfigProvider, multi: true },
     { provide: SettingsTabProvider, useClass: SyncSettingsTabProvider, multi: true },
-    SyncService,
   ],
 })
 export default class TabbySyncModule {
-  constructor(private sync: SyncService) {
-    // SyncService auto-starts via config.ready$ subscription
-  }
+  // Injecting the service here starts roaming at app launch, not when settings open.
+  constructor(_roam: RoamService) {}
 }

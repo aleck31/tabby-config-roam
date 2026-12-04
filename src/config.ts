@@ -5,10 +5,8 @@ export class SyncConfigProvider extends ConfigProvider {
     configRoam: {
       enabled: false,
       adapter: 's3',
-      autoSync: true,
-      syncIntervalSeconds: 60,
+      syncIntervalSeconds: 30,
       encryptionPassphrase: '',
-      deviceId: '',
       categories: {
         profiles: true,
         vault: true,
