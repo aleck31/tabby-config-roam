@@ -9,6 +9,8 @@ module.exports = {
     path: path.resolve(__dirname, 'dist'),
     filename: 'index.js',
     libraryTarget: 'commonjs2',
+    // Stale chunks from earlier builds must not end up in the published package.
+    clean: true,
   },
   resolve: {
     extensions: ['.ts', '.js'],
