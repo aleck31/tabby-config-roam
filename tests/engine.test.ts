@@ -16,7 +16,13 @@ class MemoryStore implements RoamStore {
   beforePut: (() => Promise<void>) | null = null
   private n = 0
 
+  /** Runs once while the next read is in flight, to let the user edit meanwhile. */
+  beforeGet: (() => Promise<void> | void) | null = null
+
   async get(ifNoneMatch?: string): Promise<GetResult> {
+    const hook = this.beforeGet
+    this.beforeGet = null
+    await hook?.()
     if (!this.body) return { kind: 'missing' }
     if (ifNoneMatch && ifNoneMatch === this.etag) return { kind: 'not-modified' }
     return { kind: 'ok', body: this.body, etag: this.etag }
@@ -56,6 +62,8 @@ class Device {
   passphrase = ''
   categories: Record<string, boolean> = { profiles: true, vault: true, appearance: true, ssh: true, app: true }
   writes = 0
+  /** Mimics Tabby rewriting the config after a save, e.g. re-creating `profiles: []`. */
+  afterWrite: (c: Record<string, any>) => void = () => undefined
   engine: RoamEngine
 
   constructor(name: string, store: MemoryStore, public config: Record<string, any>, platform = 'darwin') {
@@ -65,6 +73,7 @@ class Device {
       readLocal: () => clone(this.config),
       writeLocal: async c => {
         this.config = clone(c)
+        this.afterWrite(this.config)
         this.writes++
       },
       categories: () => this.categories,
@@ -233,6 +242,68 @@ describe('RoamEngine', () => {
     expect(store.doc().data.vault).toEqual({ contents: 'vault-A' })
     expect(c.config.vault).toEqual({ contents: 'vault-A' })
     expect(c.engine.vaultHeld).toBe(false)
+  })
+
+  it('joins a cloud re-created after Clear Cloud Data instead of reading it as deletions', async () => {
+    const store = new MemoryStore()
+    const a = new Device('A', store, { profiles: [{ id: 'p1', name: 'prod' }], terminal: { colorScheme: 'dracula' }, vault: { contents: 'shared' } })
+    const b = new Device('B', store, {})
+    const c = new Device('C', store, { vault: { contents: 'C-only' } })
+    await a.sync()
+    await b.sync()
+    await c.sync()
+    c.categories = { ...c.categories, appearance: false }
+    await c.engine.clearCloud()
+    await c.sync()
+    await b.sync()
+    expect(b.config.terminal).toEqual({ colorScheme: 'dracula' })
+    expect(b.config.vault).toEqual({ contents: 'shared' })
+    expect(b.config.profiles.map((p: any) => p.id)).toEqual(['p1'])
+  })
+
+  it('keeps a local edit made while the cloud is being read', async () => {
+    const { store, a, b } = await converged()
+    a.config.profiles.push({ id: 'p3', name: 'from-A' })
+    await a.sync()
+    store.beforeGet = () => { b.config.profiles.push({ id: 'p4', name: 'typed-on-B' }) }
+    await b.sync()
+    await a.sync()
+    expect(b.config.profiles.map((p: any) => p.id)).toEqual(['p1', 'p2', 'p3', 'p4'])
+    expect(a.config.profiles.map((p: any) => p.id)).toEqual(['p1', 'p2', 'p3', 'p4'])
+  })
+
+  it('does not bring back items deleted while a category was turned off here', async () => {
+    const { a, b } = await converged()
+    b.categories = { ...b.categories, profiles: false }
+    await b.sync()
+    a.config.profiles = a.config.profiles.filter((p: any) => p.id !== 'p2')
+    await a.sync()
+    b.categories = { ...b.categories, profiles: true }
+    await b.sync()
+    await a.sync()
+    expect(a.config.profiles.map((p: any) => p.id)).toEqual(['p1'])
+    expect(b.config.profiles.map((p: any) => p.id)).toEqual(['p1'])
+  })
+
+  it('settles when only one OS has per-OS entries in a field Tabby keeps as an empty list', async () => {
+    const store = new MemoryStore()
+    const mac = new Device('mac', store, { profiles: [{ id: 'zsh', type: 'local', name: 'zsh -l' }] })
+    const win = new Device('win', store, { profiles: [] }, 'win32')
+    for (const d of [mac, win]) d.afterWrite = c => { c.profiles ??= [] }
+    for (let i = 0; i < 3; i++) {
+      await mac.sync()
+      await win.sync()
+    }
+    const puts = store.puts
+    const writes = [mac.writes, win.writes]
+    for (let i = 0; i < 3; i++) {
+      await mac.sync()
+      await win.sync()
+    }
+    expect(store.puts).toBe(puts)
+    expect([mac.writes, win.writes]).toEqual(writes)
+    expect(mac.config.profiles.map((p: any) => p.id)).toEqual(['zsh'])
+    expect(win.config.profiles).toEqual([])
   })
 
   it('re-seeds an emptied cloud instead of deleting local settings', async () => {

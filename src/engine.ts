@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto'
 import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
 import { roamedFields } from './categories'
 import { explode, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, HashMap, KeyMap } from './keyspace'
@@ -8,6 +9,8 @@ export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 
 interface Envelope {
   format: 'tabby-config-roam'
   version: 2
+  /** Random per created document; a new id means a new history, so earlier bases do not apply. */
+  id?: string
   updatedAt: string
   updatedBy: string
   encryption: EncryptionParams | null
@@ -19,6 +22,8 @@ export interface RoamState {
   etag: string
   base: HashMap
   encrypted: boolean
+  /** Id of the cloud document the base belongs to. */
+  docId?: string
 }
 
 export interface StateStore {
@@ -50,6 +55,7 @@ export class LockedError extends Error {}
 
 interface Remote extends CloudInfo {
   etag: string
+  id?: string
   encryption: EncryptionParams | null
   data: Record<string, any>
 }
@@ -58,6 +64,11 @@ const NETWORK_CODES = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', '
 
 function isNetworkError(e: any): boolean {
   return !e?.$metadata?.httpStatusCode && (NETWORK_CODES.includes(e?.code) || e?.name === 'TimeoutError')
+}
+
+/** Base entries of fields that are not roamed right now, kept so turning a category back on still knows what was agreed. */
+function exceptFields(base: HashMap, fields: string[]): HashMap {
+  return Object.fromEntries(Object.entries(base).filter(([k]) => !fields.includes(k.split(/[.#]/, 1)[0])))
 }
 
 /** Base entries that belong to the currently roamed fields. */
@@ -160,7 +171,7 @@ export class RoamEngine {
         const encryption = passphrase ? newEncryptionParams() : null
         let etag: string
         try {
-          etag = await this.store.put(await this.seal(remote.data, encryption, passphrase), { ifMatch: remote.etag })
+          etag = await this.store.put(await this.seal(remote.data, encryption, passphrase, remote.id), { ifMatch: remote.etag })
         } catch (e) {
           if (e instanceof PreconditionFailed) continue
           throw e
@@ -169,7 +180,7 @@ export class RoamEngine {
         this.remote = { ...remote, etag, encryption, updatedBy: this.host.deviceName(), updatedAt: new Date().toISOString() }
         this.cloudEncrypted = !!encryption
         const saved = this.state.load()
-        this.state.save({ etag, base: saved?.base ?? {}, encrypted: !!encryption })
+        this.state.save({ etag, base: saved?.base ?? {}, encrypted: !!encryption, docId: remote.id })
         this.host.log(encryption ? 'Cloud config encrypted with the new passphrase' : 'Encryption removed; the cloud config is plaintext', 'success')
         return
       }
@@ -231,10 +242,16 @@ export class RoamEngine {
     this.remote = remote
     this.cloudEncrypted = remote ? !!remote.encryption : null
     this.lastChange = remote
+    // The base only applies to the document it was agreed on; a re-created cloud is a fresh start, not a list of deletions.
+    const sameDoc = !!remote && !!saved && saved.docId === remote.id
+    const base = sameDoc ? saved!.base : null
+    const keep = sameDoc ? exceptFields(saved!.base, fields) : {}
+    const docId = remote ? remote.id : randomBytes(8).toString('hex')
+    const save = (etag: string, hashes: HashMap, encrypted: boolean): void => this.state.save({ etag, base: { ...keep, ...hashes }, encrypted, docId })
 
     // The vault is one encrypted blob: replacing a vault this device never shared would lose its secrets.
     const held = fields.includes('vault') && localConfig.vault !== undefined && remote?.data.vault !== undefined
-      && !saved?.base?.vault && hashValue(localConfig.vault) !== hashValue(remote.data.vault)
+      && !base?.vault && hashValue(localConfig.vault) !== hashValue(remote.data.vault)
     if (held && !this.vaultHeld) this.host.log('This device has its own vault, different from the cloud one; it is kept here and not roamed.', 'error')
     this.vaultHeld = held
     if (held) {
@@ -253,22 +270,24 @@ export class RoamEngine {
       ...remoteSlot ? splitPlatform(explode(remoteSlot, fields))[0] : localPlatform,
     ])
     const remoteHashes = hashAll(remoteKeys)
-    // An emptied cloud is a fresh start, not a deletion of every key.
-    const { merged, conflicts } = merge3(remote ? saved?.base ?? null : null, local, remoteKeys)
+    const { merged, conflicts } = merge3(base, local, remoteKeys)
     const mergedHashes = hashAll(merged)
-    if (!saved && remote) {
+    if (!base && remote) {
       this.host.log(`Joined the cloud config last changed by ${remote.updatedBy}`)
-    } else if (saved && conflicts.length) {
+    } else if (base && conflicts.length) {
       this.host.log(`This device and ${remote!.updatedBy} both changed ${describeKeys(conflicts, remoteKeys, local)}; kept the cloud value`)
     }
 
     const toLocal = diffCount(mergedHashes, localHashes)
     if (toLocal && remote) {
-      const next = { ...localConfig }
-      applyKeys(next, merged, fields, remoteData, remoteSlot ?? {}, localConfig)
+      // Edits made while the cloud was being read would be overwritten: merge again with them.
+      const fresh = this.host.readLocal()
+      if (diffCount(hashAll(explode(fresh, fields)), localHashes)) return true
+      const next = { ...fresh }
+      applyKeys(next, merged, fields, remoteData, remoteSlot ?? {}, fresh)
       await this.host.writeLocal(next)
       // Until the push below lands, the cloud state is what both sides agree on.
-      this.state.save({ etag: remote.etag, base: remoteHashes, encrypted: !!remote.encryption })
+      save(remote.etag, remoteHashes, !!remote.encryption)
       this.host.log(`Applied ${plural(toLocal, 'change')} from ${remote.updatedBy}: ${describeKeys(diffKeys(mergedHashes, localHashes), merged, local)}`, 'success')
       this.host.notify(`Config updated from ${remote.updatedBy}`)
     }
@@ -285,21 +304,21 @@ export class RoamEngine {
       if (remoteSlot || Object.keys(slotData).length) data[slot] = slotData
       let etag: string
       try {
-        etag = await this.store.put(await this.seal(data, encryption, this.host.passphrase()), remote ? { ifMatch: remote.etag } : { ifNoneMatch: '*' })
+        etag = await this.store.put(await this.seal(data, encryption, this.host.passphrase(), docId), remote ? { ifMatch: remote.etag } : { ifNoneMatch: '*' })
       } catch (e) {
         if (e instanceof PreconditionFailed) return true
         throw e
       }
       if (!this.store.conditionalWrites) this.host.log('This storage does not support conditional writes; concurrent edits fall back to last-writer-wins.', 'error')
-      this.remote = { etag, encryption, data, updatedBy: this.host.deviceName(), updatedAt: new Date().toISOString() }
+      this.remote = { etag, id: docId, encryption, data, updatedBy: this.host.deviceName(), updatedAt: new Date().toISOString() }
       this.cloudEncrypted = !!encryption
       this.lastChange = this.remote
-      this.state.save({ etag, base: mergedHashes, encrypted: !!encryption })
+      save(etag, mergedHashes, !!encryption)
       // Best effort: a missing README never blocks roaming.
       if (!remote) await this.store.writeReadme().catch(() => undefined)
       this.host.log(!remote ? 'Cloud config created from this device' : toCloud ? `Uploaded ${plural(toCloud, 'change')}: ${describeKeys(uploads, merged, remoteKeys)}` : 'Cloud config re-encrypted', 'success')
-    } else if (!toLocal && (saved?.etag !== remote.etag || diffCount(saved.base, mergedHashes))) {
-      this.state.save({ etag: remote.etag, base: mergedHashes, encrypted: !!remote.encryption })
+    } else if (!toLocal && (!sameDoc || saved?.etag !== remote.etag || diffCount(saved!.base, { ...keep, ...mergedHashes }))) {
+      save(remote.etag, mergedHashes, !!remote.encryption)
     }
     this.pending = 0
     return false
@@ -331,13 +350,14 @@ export class RoamEngine {
         throw new LockedError('This device\'s passphrase does not match the cloud config. It may have been changed on another device.')
       }
     }
-    return { etag, encryption: env.encryption, data: data as Record<string, any>, updatedBy: env.updatedBy, updatedAt: env.updatedAt }
+    return { etag, id: env.id, encryption: env.encryption, data: data as Record<string, any>, updatedBy: env.updatedBy, updatedAt: env.updatedAt }
   }
 
-  private async seal(data: Record<string, any>, encryption: EncryptionParams | null, passphrase: string): Promise<Buffer> {
+  private async seal(data: Record<string, any>, encryption: EncryptionParams | null, passphrase: string, id: string | undefined): Promise<Buffer> {
     const env: Envelope = {
       format: 'tabby-config-roam',
       version: 2,
+      id,
       updatedAt: new Date().toISOString(),
       updatedBy: this.host.deviceName(),
       encryption,

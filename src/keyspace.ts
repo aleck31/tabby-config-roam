@@ -20,6 +20,7 @@ function isIdArray(v: unknown): v is { id: string }[] {
 /** Keys stored per operating system, since they only make sense on the OS that set them. */
 export function isPlatformKey(key: string, value: unknown): boolean {
   return key === 'hotkeys' || key.startsWith('hotkeys.') || key === 'terminal.font' || key === 'terminal.profile'
+    || key === 'ssh.agentPath' || key === 'ssh.agentType'
     || (key.startsWith('profiles#') && (value as any)?.type === 'local')
 }
 
@@ -31,11 +32,16 @@ export function splitPlatform(m: KeyMap): [KeyMap, KeyMap] {
   return [platform, shared]
 }
 
+/** `{}` and `[]` carry no settings; Tabby also re-creates them on its own, so they must not count as values. */
+function isEmptyContainer(v: unknown): boolean {
+  return Array.isArray(v) ? !v.length : isPlainObject(v) && !Object.keys(v).length
+}
+
 export function explode(config: Record<string, any>, fields: string[]): KeyMap {
   const out: KeyMap = new Map()
   for (const f of fields) {
     const v = config[f]
-    if (v === undefined) continue
+    if (v === undefined || isEmptyContainer(v)) continue
     if (!ATOMIC_FIELDS.includes(f) && isIdArray(v)) {
       for (const item of v) out.set(`${f}#${item.id}`, item)
     } else if (!ATOMIC_FIELDS.includes(f) && isPlainObject(v) && Object.keys(v).length) {
@@ -71,7 +77,7 @@ export function applyKeys(target: Record<string, any>, merged: KeyMap, fields: s
       target[f] = Object.fromEntries(subs)
     } else if (merged.has(f)) {
       target[f] = merged.get(f)
-    } else {
+    } else if (!isEmptyContainer(target[f])) {
       delete target[f]
     }
   }

@@ -6,7 +6,8 @@ import * as yaml from 'js-yaml'
 import { S3Adapter } from './adapters/s3.adapter'
 import { listProfiles } from './aws-profiles'
 import { SYNC_CATEGORIES } from './categories'
-import { RoamEngine, RoamState, StateStore, describeCloudDocument } from './engine'
+import { RoamEngine, describeCloudDocument } from './engine'
+import { LocalStorageState } from './state'
 
 export interface LogEntry {
   /** ISO timestamp */
@@ -25,24 +26,6 @@ export const MIN_INTERVAL_SECONDS = 10
 const LOG_KEY = 'tabby-config-roam:log'
 const LOG_LIMIT = 200
 export const DEFAULT_INTERVAL_SECONDS = 30
-
-/** Per-scope agreement state, kept out of config.yaml so saving it never fires config.changed$. */
-class LocalStorageState implements StateStore {
-  constructor(private key: string) {}
-
-  load(): RoamState | null {
-    try {
-      return JSON.parse(localStorage.getItem(this.key) ?? 'null')
-    } catch {
-      return null
-    }
-  }
-
-  save(state: RoamState | null): void {
-    if (state) localStorage.setItem(this.key, JSON.stringify(state))
-    else localStorage.removeItem(this.key)
-  }
-}
 
 function loadLog(): LogEntry[] {
   try {
@@ -121,7 +104,7 @@ export class RoamService {
     const s3 = this.roam.s3
     this.fingerprint = this.fingerprintOf()
     const scope = [this.roam.adapter === 's3-compatible' ? s3.endpoint : 'aws', s3.bucket, s3.prefix].join('|')
-    this.engine = new RoamEngine(this.createStore(), new LocalStorageState(`tabby-config-roam:state:${scope}`), {
+    this.engine = new RoamEngine(this.createStore(), new LocalStorageState(scope), {
       deviceName: () => this.deviceName(),
       platform: process.platform,
       readLocal: () => (yaml.load(this.config.readRaw()) as Record<string, any>) ?? {},
