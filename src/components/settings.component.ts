@@ -8,6 +8,17 @@ import { STORAGE_PROVIDERS } from '../providers'
 declare const PLUGIN_VERSION: string
 
 type Result = { success: boolean; message: string } | null
+
+/** Compares dotted numeric versions; pre-release suffixes are ignored. */
+function compareVersions(a: string, b: string): number {
+  const pa = a.split('-')[0].split('.').map(Number)
+  const pb = b.split('-')[0].split('.').map(Number)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0)
+    if (d) return Math.sign(d)
+  }
+  return 0
+}
 type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
 
 @Component({
@@ -213,13 +224,13 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         <small class="text-muted">This device: {{ roam.hostname }} · Version: v{{ version }}</small>
       </div>
       <div class="form-group">
-        <button class="btn btn-info btn-sm" (click)="doCheckUpdate()" [disabled]="checkingUpdate">{{ checkingUpdate ? 'Checking...' : 'Check for Update' }}</button>
+        <button class="btn btn-info" (click)="doCheckUpdate()" [disabled]="checkingUpdate">{{ checkingUpdate ? 'Checking...' : 'Check for Update' }}</button>
         <span *ngIf="updateResult" class="ms-2" [class.text-success]="!updateResult.hasUpdate" [class.text-info]="updateResult.hasUpdate">{{ updateResult.message }}</span>
       </div>
 
       <hr>
       <h5>Export / Import</h5>
-      <p><small>Plugin settings (S3 credentials, passphrase, categories) as a JSON file, to set up another device. Store it securely.</small></p>
+      <p><small>Plugin settings — storage provider, credentials or AWS profile name, passphrase, categories — as a JSON file, to set up another device. It holds secrets in plain text: keep it out of the roaming storage.</small></p>
       <div class="form-group d-flex align-items-center" style="gap: 0.5rem;">
         <button class="btn btn-primary" (click)="doExport()">Export Config</button>
         <button class="btn btn-warning" (click)="doImport()">Import Config</button>
@@ -436,10 +447,11 @@ export class SyncSettingsComponent {
     this.updateResult = null
     try {
       const res = await fetch('https://registry.npmjs.org/tabby-config-roam/latest')
-      const latest = (await res.json()).version
-      this.updateResult = latest !== this.version
+      const latest: string = (await res.json()).version
+      const order = compareVersions(latest, this.version)
+      this.updateResult = order > 0
         ? { hasUpdate: true, message: `New version available: v${latest}` }
-        : { hasUpdate: false, message: 'You are on the latest version.' }
+        : { hasUpdate: false, message: order < 0 ? `v${this.version} is newer than the published v${latest}.` : 'You are on the latest version.' }
     } catch {
       this.updateResult = { hasUpdate: false, message: 'Failed to check for updates.' }
     } finally {
