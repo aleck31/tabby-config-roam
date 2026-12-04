@@ -1,5 +1,6 @@
 export interface SyncCategory {
   id: string
+  name: string
   label: string
   fields: string[]
 }
@@ -7,26 +8,31 @@ export interface SyncCategory {
 export const SYNC_CATEGORIES: SyncCategory[] = [
   {
     id: 'profiles',
+    name: 'Profiles',
     label: 'SSH, Serial, Local Shell connections and groups',
     fields: ['profiles', 'groups', 'profileDefaults', 'profileBlacklist', 'defaultQuickConnectProvider'],
   },
   {
     id: 'vault',
+    name: 'Vault',
     label: 'Private keys, passwords',
     fields: ['vault'],
   },
   {
     id: 'appearance',
+    name: 'Appearance',
     label: 'Theme, font, hotkeys, language',
     fields: ['appearance', 'terminal', 'hotkeys', 'accessibility', 'globalHotkey', 'language'],
   },
   {
     id: 'ssh',
+    name: 'SSH',
     label: 'Known hosts',
     fields: ['ssh'],
   },
   {
     id: 'app',
+    name: 'App',
     label: 'Updates, welcome tab, plugin and provider lists',
     fields: ['recoverTabs', 'enableAnalytics', 'enableWelcomeTab', 'enableAutomaticUpdates', 'hideTray', 'enableExperimentalFeatures', 'pluginBlacklist', 'commandBlacklist', 'providerBlacklist'],
   },
