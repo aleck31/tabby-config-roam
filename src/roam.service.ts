@@ -5,12 +5,18 @@ import * as os from 'os'
 import * as yaml from 'js-yaml'
 import { S3Adapter } from './adapters/s3.adapter'
 import { listProfiles } from './aws-profiles'
-import { RoamEngine, RoamState, StateStore } from './engine'
+import { RoamEngine, RoamState, StateStore, describeCloudDocument } from './engine'
 
 export interface LogEntry {
   time: string
   message: string
   level: 'info' | 'success' | 'error'
+}
+
+export interface TestStep {
+  label: string
+  state: 'ok' | 'warn' | 'error' | 'skipped'
+  detail: string
 }
 
 export const MIN_INTERVAL_SECONDS = 10
@@ -116,14 +122,38 @@ export class RoamService {
     this.engine = null
   }
 
-  async testConnection(): Promise<{ success: boolean; message: string }> {
-    if (!this.isConfigured()) return { success: false, message: 'Fill in the storage settings and credentials first.' }
+  /** Runs the storage operations roaming uses, step by step, leaving nothing behind. */
+  async testConnection(): Promise<TestStep[]> {
+    if (!this.isConfigured()) return [{ label: 'Settings', state: 'error', detail: 'Fill in the storage settings and credentials first.' }]
+    const store = this.createStore()
+    const steps: TestStep[] = []
     try {
-      await this.createStore().test()
-      return { success: true, message: 'Connection works: write and read verified.' }
+      const res = await store.get()
+      if (res.kind === 'ok') {
+        try {
+          const info = describeCloudDocument(res.body)
+          steps.push({ label: 'Read', state: 'ok', detail: `cloud config found: last change by ${info.updatedBy} at ${new Date(info.updatedAt).toLocaleString()}, ${info.encrypted ? 'encrypted' : 'not encrypted'}` })
+        } catch (e: any) {
+          steps.push({ label: 'Read', state: 'warn', detail: e.message })
+        }
+      } else {
+        steps.push({ label: 'Read', state: 'ok', detail: 'no cloud config yet; the first sync creates it' })
+      }
     } catch (e: any) {
-      return { success: false, message: e.message || 'Connection failed' }
+      steps.push({ label: 'Read', state: 'error', detail: e.message || String(e) })
+      steps.push({ label: 'Write & delete', state: 'skipped', detail: 'skipped' })
+      return steps
     }
+    try {
+      const { conditional } = await store.probeWrite()
+      steps.push({ label: 'Write & delete', state: 'ok', detail: 'temporary test object created and removed' })
+      steps.push(conditional
+        ? { label: 'Conditional writes', state: 'ok', detail: 'supported; concurrent edits are merged safely' }
+        : { label: 'Conditional writes', state: 'warn', detail: 'not supported by this store; simultaneous edits on two devices fall back to last-writer-wins' })
+    } catch (e: any) {
+      steps.push({ label: 'Write & delete', state: 'error', detail: e.message || String(e) })
+    }
+    return steps
   }
 
   /** Deletes the plugin's cloud files and turns roaming off on this device. */

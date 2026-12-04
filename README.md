@@ -29,7 +29,6 @@ A category turned off on a device stays local there: it is neither taken from no
 
 ```
 <prefix>/
-├── README.txt    ← created by Test Connection
 └── config.json   ← the roamed config (encrypted when a passphrase is set)
 ```
 
@@ -76,7 +75,16 @@ Amazon S3 takes either; S3-compatible stores use access keys.
 - **Access keys** — an access key ID and secret stored in this device's Tabby config
 - **AWS profile** — a profile from `~/.aws/config` / `~/.aws/credentials`, resolved by the AWS SDK: IAM Identity Center (SSO; run `aws sso login --profile <name>` first), `credential_process` such as [IAM Roles Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html)'s `aws_signing_helper`, assume-role or static keys. Temporary credentials refresh automatically. Use an absolute path in `credential_process`: Tabby may not see your shell `PATH`. An empty Region takes the profile's region
 
-The identity needs `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on `arn:aws:s3:::<bucket>/<prefix>*`.
+The identity needs object access under the prefix and `s3:ListBucket` on the bucket — without it S3 answers 403 instead of 404 for a cloud config that does not exist yet:
+
+```json
+[
+  { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::<bucket>/<prefix>*" },
+  { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::<bucket>" }
+]
+```
+
+**Test Connection** runs the operations roaming uses — read the cloud config, create and delete a temporary object, check conditional writes — and names the missing permission when one fails. It leaves no files behind.
 
 ### Another device
 

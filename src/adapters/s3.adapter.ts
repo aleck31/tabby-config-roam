@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto'
 import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, PutObjectCommandInput } from '@aws-sdk/client-s3'
 import { NodeHttpHandler } from '@smithy/node-http-handler'
 import { fromIni } from '@aws-sdk/credential-provider-ini'
@@ -68,6 +69,9 @@ export class S3Adapter implements RoamStore {
     } catch (e: any) {
       if (status(e) === 304) return { kind: 'not-modified' }
       if (e.name === 'NoSuchKey' || status(e) === 404) return { kind: 'missing' }
+      if (status(e) === 403) {
+        e.message = `Access denied reading ${this.key(DOC)}. The identity needs s3:GetObject on ${this.config.bucket}/${this.prefix}* and s3:ListBucket on ${this.config.bucket} (without ListBucket, S3 answers 403 for a config that does not exist yet).`
+      }
       throw e
     }
   }
@@ -106,17 +110,39 @@ export class S3Adapter implements RoamStore {
     }
   }
 
-  async test(): Promise<void> {
-    await this.send(new PutObjectCommand({
-      Bucket: this.config.bucket,
-      Key: this.key(README),
-      Body: 'This prefix holds the Tabby config roamed by tabby-config-roam (config.json). Do not edit it by hand.\n',
-      ContentType: 'text/plain',
+  /** Creates, re-creates and deletes a random object; reports whether `If-None-Match` is honoured. */
+  async probeWrite(): Promise<{ conditional: boolean }> {
+    const Key = this.key(`.roam-test-${randomBytes(6).toString('hex')}`)
+    const put = (conditional: boolean): Promise<any> => this.send(new PutObjectCommand({
+      Bucket: this.config.bucket, Key, Body: 'tabby-config-roam connection test', ...conditional ? { IfNoneMatch: '*' } : {},
     }))
+    let conditional = true
     try {
-      await this.send(new HeadObjectCommand({ Bucket: this.config.bucket, Key: this.key(DOC) }))
+      await put(true)
     } catch (e: any) {
-      if (status(e) !== 404 && e.name !== 'NotFound') throw e
+      if (status(e) === 403) e.message = `Access denied writing. The identity needs s3:PutObject on ${this.config.bucket}/${this.prefix}*.`
+      if (status(e) !== 501 && e.name !== 'NotImplemented') throw e
+      conditional = false
+      await put(false)
     }
+    let failure: any = null
+    if (conditional) {
+      try {
+        // A second create-only write must be refused; if it lands, the store ignores the condition.
+        await put(true)
+        conditional = false
+      } catch (e: any) {
+        if (status(e) === 501 || e.name === 'NotImplemented') conditional = false
+        else if (status(e) !== 412 && status(e) !== 409) failure = e
+      }
+    }
+    try {
+      await this.send(new DeleteObjectCommand({ Bucket: this.config.bucket, Key }))
+    } catch (e: any) {
+      e.message = `Writing works but deleting was refused (${e.message}). Clear Cloud Data needs s3:DeleteObject; remove ${Key} by hand.`
+      throw e
+    }
+    if (failure) throw failure
+    return { conditional }
   }
 }

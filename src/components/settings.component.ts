@@ -1,6 +1,6 @@
 import { Component } from '@angular/core'
 import { ConfigService } from 'tabby-core'
-import { RoamService, MIN_INTERVAL_SECONDS } from '../roam.service'
+import { RoamService, MIN_INTERVAL_SECONDS, TestStep } from '../roam.service'
 import { SYNC_CATEGORIES, DEVICE_ONLY_FIELDS } from '../categories'
 import { AwsProfile, listProfiles } from '../aws-profiles'
 import { STORAGE_PROVIDERS } from '../providers'
@@ -134,7 +134,12 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
       <small *ngIf="isCompatible()" class="text-muted d-block mb-2">Safe concurrent edits need a store with conditional writes (If-Match), such as MinIO or Cloudflare R2; without them, simultaneous edits on two devices fall back to last-writer-wins.</small>
       <div class="form-group">
         <button class="btn btn-info" (click)="doTest()" [disabled]="testing">{{ testing ? 'Testing...' : 'Test Connection' }}</button>
-        <span *ngIf="testResult" class="ms-2" [class.text-success]="testResult.success" [class.text-danger]="!testResult.success">{{ testResult.message }}</span>
+      </div>
+      <div *ngIf="testSteps.length" class="form-group ps-2" style="border-left: 2px solid rgba(127,127,127,0.35);">
+        <div *ngFor="let step of testSteps" class="d-flex" style="gap: 0.5rem;">
+          <span [class.text-success]="step.state === 'ok'" [class.text-warning]="step.state === 'warn'" [class.text-danger]="step.state === 'error'" [class.text-muted]="step.state === 'skipped'">{{ stepIcon[step.state] }}</span>
+          <span [class.text-muted]="step.state === 'skipped'"><strong>{{ step.label }}</strong> — {{ step.detail }}</span>
+        </div>
       </div>
       </ng-container>
 
@@ -245,7 +250,8 @@ export class SyncSettingsComponent {
   minInterval = MIN_INTERVAL_SECONDS
   autoSaved = false
   testing = false
-  testResult: Result = null
+  testSteps: TestStep[] = []
+  stepIcon = { ok: '✓', warn: '!', error: '✗', skipped: '–' }
   passphraseInput = ''
   showPassphrase = false
   showSecretKey = false
@@ -354,8 +360,8 @@ export class SyncSettingsComponent {
 
   async doTest(): Promise<void> {
     this.testing = true
-    this.testResult = null
-    this.testResult = await this.roam.testConnection()
+    this.testSteps = []
+    this.testSteps = await this.roam.testConnection()
     this.testing = false
   }
 

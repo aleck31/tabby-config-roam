@@ -38,8 +38,6 @@ class MemoryStore implements RoamStore {
     this.etag = ''
   }
 
-  async test(): Promise<void> {}
-
   doc(): any {
     return JSON.parse(this.body!.toString())
   }

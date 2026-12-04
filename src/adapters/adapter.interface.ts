@@ -21,6 +21,4 @@ export interface RoamStore {
   put(body: Buffer, condition: PutCondition): Promise<string>
   /** Deletes every object this plugin writes under the prefix, including v0.4 files. */
   deleteAll(): Promise<void>
-  /** Verifies write and read access. */
-  test(): Promise<void>
 }

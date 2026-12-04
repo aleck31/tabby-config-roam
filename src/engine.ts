@@ -74,6 +74,12 @@ function parseEnvelope(body: Buffer): Envelope {
   return env
 }
 
+/** Who last wrote a cloud document and whether it is encrypted, without decrypting it. */
+export function describeCloudDocument(body: Buffer): CloudInfo & { encrypted: boolean } {
+  const env = parseEnvelope(body)
+  return { updatedBy: env.updatedBy, updatedAt: env.updatedAt, encrypted: !!env.encryption }
+}
+
 /** Reconciles the local Tabby config with the single cloud document. All operations run one at a time. */
 export class RoamEngine {
   status: RoamStatus = 'idle'
