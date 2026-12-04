@@ -135,14 +135,14 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         <div class="col-6">
           <label>{{ encryptionMode() === 'encrypted' ? 'New Passphrase' : 'Passphrase' }}</label>
           <div class="input-group">
-            <input [type]="showPassphrase ? 'text' : 'password'" class="form-control" [(ngModel)]="passphraseInput" placeholder="At least 6 characters, e.g. my cat has 3 legs">
+            <input [type]="showPassphrase ? 'text' : 'password'" class="form-control" [(ngModel)]="passphraseInput" placeholder="At least 6 characters">
             <button type="button" class="btn btn-secondary" (click)="showPassphrase = !showPassphrase" [title]="showPassphrase ? 'Hide' : 'Show'">
               <i class="fas fa-fw" [class.fa-eye]="!showPassphrase" [class.fa-eye-slash]="showPassphrase"></i>
             </button>
           </div>
         </div>
       </div>
-      <div class="form-group d-flex align-items-center" style="gap: 0.5rem;" [ngSwitch]="encryptionMode()">
+      <div class="form-group d-flex align-items-center mt-2" style="gap: 0.5rem;" [ngSwitch]="encryptionMode()">
         <ng-container *ngSwitchCase="'local'">
           <button class="btn btn-warning" (click)="doEncryption('save')" [disabled]="busy || !passphraseInput">Save Passphrase</button>
           <button *ngIf="hasStoredPassphrase()" class="btn btn-outline-danger" (click)="doEncryption('clear')" [disabled]="busy">Clear Passphrase</button>
@@ -210,6 +210,12 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
       </div>
     </div>
   `,
+  // Theme-neutral contrast: Tabby themes draw inputs almost in the page colour.
+  styles: [`
+    .form-control { background-color: rgba(127, 127, 127, 0.14); border: 1px solid rgba(127, 127, 127, 0.5); }
+    .form-control:focus { background-color: rgba(127, 127, 127, 0.2); border-color: var(--bs-primary, #2f7ff0); box-shadow: none; }
+    .form-control::placeholder { opacity: 0.45; }
+  `],
 })
 export class SyncSettingsComponent {
   activeTab = 'general'
