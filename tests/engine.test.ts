@@ -62,6 +62,7 @@ class Device {
   passphrase = ''
   categories: Record<string, boolean> = { profiles: true, vault: true, appearance: true, ssh: true, app: true }
   writes = 0
+  writable = true
   /** Mimics Tabby rewriting the config after a save, e.g. re-creating `profiles: []`. */
   afterWrite: (c: Record<string, any>) => void = () => undefined
   engine: RoamEngine
@@ -79,6 +80,7 @@ class Device {
       categories: () => this.categories,
       passphrase: () => this.passphrase,
       storePassphrase: p => { this.passphrase = p },
+      localWritable: () => this.writable,
       log: () => undefined,
       notify: () => undefined,
     })
@@ -304,6 +306,15 @@ describe('RoamEngine', () => {
     expect([mac.writes, win.writes]).toEqual(writes)
     expect(mac.config.profiles.map((p: any) => p.id)).toEqual(['zsh'])
     expect(win.config.profiles).toEqual([])
+  })
+
+  it('waits without reading or writing while the vault is locked', async () => {
+    const { store, a } = await converged()
+    a.writable = false
+    const puts = store.puts
+    await a.sync()
+    expect(a.engine.status).toBe('waiting')
+    expect(store.puts).toBe(puts)
   })
 
   it('re-seeds an emptied cloud instead of deleting local settings', async () => {

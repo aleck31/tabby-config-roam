@@ -4,7 +4,7 @@ import { roamedFields } from './categories'
 import { explode, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, HashMap, KeyMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
-export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'error'
+export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'waiting' | 'error'
 
 interface Envelope {
   format: 'tabby-config-roam'
@@ -46,12 +46,17 @@ export interface EngineHost {
   categories(): Record<string, boolean>
   passphrase(): string
   storePassphrase(passphrase: string): void
+  /** False while Tabby cannot save its config without prompting, e.g. an encrypted config with the vault locked. */
+  localWritable(): boolean
   log(message: string, level?: 'info' | 'success' | 'error'): void
   notify(message: string): void
 }
 
 /** The cloud config is encrypted and this device cannot open it. */
 export class LockedError extends Error {}
+
+/** Roaming waits for something the user has to do in Tabby, such as unlocking the vault. */
+export class WaitingError extends Error {}
 
 interface Remote extends CloudInfo {
   etag: string
@@ -216,7 +221,7 @@ export class RoamEngine {
       this.message = ''
       this.lastFailure = ''
     } catch (e: any) {
-      this.status = e instanceof LockedError ? 'locked' : isNetworkError(e) ? 'offline' : 'error'
+      this.status = e instanceof LockedError ? 'locked' : e instanceof WaitingError ? 'waiting' : isNetworkError(e) ? 'offline' : 'error'
       this.message = e?.message || String(e)
       const failure = `${this.status}: ${this.message}`
       if (failure !== this.lastFailure) this.host.log(this.message, 'error')
@@ -229,6 +234,7 @@ export class RoamEngine {
 
   /** One reconcile attempt; returns true when the write lost a race and the attempt must be redone. */
   private async pass(): Promise<boolean> {
+    if (!this.host.localWritable()) throw new WaitingError('Tabby\'s vault is locked, and your config file is encrypted with it. Roaming resumes once you unlock the vault.')
     let fields = roamedFields(this.host.categories())
     const localConfig = this.host.readLocal()
     let local: KeyMap = explode(localConfig, fields)

@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core'
-import { ConfigService, NotificationsService } from 'tabby-core'
+import { ConfigService, NotificationsService, VaultService } from 'tabby-core'
 import { debounceTime } from 'rxjs/operators'
 import * as os from 'os'
 import * as yaml from 'js-yaml'
@@ -39,12 +39,15 @@ function loadLog(): LogEntry[] {
 @Injectable({ providedIn: 'root' })
 export class RoamService {
   engine: RoamEngine | null = null
+  /** Storage settings changed while roaming; roaming waits for Sync Now so half-typed settings never get a cloud config. */
+  paused = false
   logs: LogEntry[] = loadLog()
   readonly hostname = os.hostname()
   readonly platformLabel = ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[process.platform] ?? process.platform
 
   private timer: any = null
-  private fingerprint = ''
+  private storageFingerprint = ''
+  private runningInterval = 0
   private onFocus = (): void => {
     const last = this.engine?.lastCheckedAt?.getTime() ?? 0
     if (Date.now() - last > MIN_INTERVAL_SECONDS * 1000) this.engine?.reconcile()
@@ -53,6 +56,7 @@ export class RoamService {
   constructor(
     private config: ConfigService,
     private notifications: NotificationsService,
+    private vault: VaultService,
   ) {
     this.config.ready$.subscribe(() => {
       this.normalizeProvider()
@@ -65,9 +69,13 @@ export class RoamService {
     return this.config.store.configRoam
   }
 
-  /** Settings from before the provider choice kept a custom endpoint under Amazon S3. */
+  /**
+   * 0.4 settings never stored a provider and kept a custom endpoint under S3; they mean S3-compatible. A provider the
+   * user picked is stored, so it is never overridden.
+   */
   normalizeProvider(): void {
-    if (this.roam.adapter === 's3' && this.roam.s3.endpoint) {
+    const stored = (yaml.load(this.config.readRaw()) as any)?.configRoam
+    if (stored && stored.adapter === undefined && this.roam.s3.endpoint) {
       this.roam.adapter = 's3-compatible'
       this.config.save()
     }
@@ -100,9 +108,11 @@ export class RoamService {
   start(): void {
     const wasRunning = !!this.engine
     this.stop()
+    this.paused = false
     if (!this.isConfigured()) return
     const s3 = this.roam.s3
-    this.fingerprint = this.fingerprintOf()
+    this.storageFingerprint = this.storageFingerprintOf()
+    this.runningInterval = this.intervalSeconds()
     const scope = [this.roam.adapter === 's3-compatible' ? s3.endpoint : 'aws', s3.bucket, s3.prefix].join('|')
     this.engine = new RoamEngine(this.createStore(), new LocalStorageState(scope), {
       deviceName: () => this.deviceName(),
@@ -116,6 +126,7 @@ export class RoamService {
         this.roam.encryptionPassphrase = p
         this.config.save()
       },
+      localWritable: () => !this.configEncrypted() || this.vault.isOpen(),
       log: (m, l) => this.log(m, l),
       notify: m => this.notifications.info(m),
     })
@@ -184,20 +195,34 @@ export class RoamService {
     }
   }
 
+  /** Continues after a pause for changed storage settings, with the settings as they are now. */
+  resume(): void {
+    this.start()
+  }
+
   private onConfigChanged(): void {
     if (!this.roam.enabled) {
+      this.paused = false
       if (this.engine) this.stop('Roaming turned off')
-    } else if (!this.engine || this.fingerprint !== this.fingerprintOf()) {
+    } else if (this.paused) {
+      // Waits for Sync Now.
+    } else if (!this.engine) {
+      this.start()
+    } else if (this.storageFingerprint !== this.storageFingerprintOf()) {
+      this.stop()
+      this.paused = true
+      this.log('Storage settings changed; roaming paused until you click Sync Now')
+    } else if (this.runningInterval !== this.intervalSeconds()) {
       this.start()
     } else {
       this.engine.reconcile()
     }
   }
 
-  /** Settings that require a new engine (storage, credentials) or timer when they change. */
-  private fingerprintOf(): string {
+  /** Settings that need a new engine when they change. */
+  private storageFingerprintOf(): string {
     const s3 = this.roam.s3
-    return JSON.stringify([this.roam.adapter, s3.region, s3.bucket, s3.prefix, s3.auth, s3.profile, s3.accessKeyId, s3.secretAccessKey, s3.endpoint, this.intervalSeconds()])
+    return JSON.stringify([this.roam.adapter, s3.region, s3.bucket, s3.prefix, s3.auth, s3.profile, s3.accessKeyId, s3.secretAccessKey, s3.endpoint])
   }
 
   private createStore(): S3Adapter {

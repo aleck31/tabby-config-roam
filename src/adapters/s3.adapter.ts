@@ -48,7 +48,8 @@ export class S3Adapter implements RoamStore {
         ? { accessKeyId: auth.accessKeyId, secretAccessKey: auth.secretAccessKey }
         : fromIni({ profile: auth.profile, ignoreCache: true }),
       followRegionRedirects: true,
-      requestHandler: new NodeHttpHandler(),
+      // A socket hung after sleep or a network change must not block the operation queue.
+      requestHandler: new NodeHttpHandler({ connectionTimeout: 10_000, requestTimeout: 30_000 }),
       // Third-party S3 stores often reject the SDK's default flexible checksums.
       ...config.endpoint
         ? { endpoint: config.endpoint, forcePathStyle: true, requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' }

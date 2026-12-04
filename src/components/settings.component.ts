@@ -70,7 +70,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
       <h5>Storage Provider</h5>
       <div class="form-group row">
         <div class="col-6">
-          <select class="form-control" [(ngModel)]="config.store.configRoam.adapter" (ngModelChange)="autoSave()">
+          <select class="form-control" [(ngModel)]="config.store.configRoam.adapter" (ngModelChange)="onProviderChange()">
             <option *ngFor="let p of providers" [value]="p.id" [disabled]="p.comingSoon">{{ p.label }}{{ p.comingSoon ? ' — coming soon' : '' }}</option>
           </select>
         </div>
@@ -342,6 +342,12 @@ export class SyncSettingsComponent {
     return this.config.store.configRoam.adapter === 's3-compatible'
   }
 
+  /** Amazon S3 never uses an endpoint; leaving one behind would move these settings back to S3-compatible on the next start. */
+  onProviderChange(): void {
+    if (this.config.store.configRoam.adapter === 's3') this.config.store.configRoam.s3.endpoint = ''
+    this.autoSave()
+  }
+
   onAuthChange(): void {
     this.loadProfiles()
     this.autoSave()
@@ -350,6 +356,7 @@ export class SyncSettingsComponent {
   statusView(): { color: string; title: string; detail: string } {
     const e = this.roam.engine
     if (!this.roam.isConfigured()) return { color: '#6b7080', title: 'Not set up', detail: 'Fill in the storage settings below, then enable roaming.' }
+    if (this.config.store.configRoam.enabled && this.roam.paused) return { color: '#e5a34b', title: 'Paused', detail: 'Storage settings changed. Click Sync Now to roam with the new settings.' }
     if (!this.config.store.configRoam.enabled || !e) return { color: '#6b7080', title: 'Roaming is off', detail: 'This device uses its local config only.' }
     switch (e.status) {
       case 'synced': {
@@ -360,6 +367,8 @@ export class SyncSettingsComponent {
         return { color: '#e06c70', title: e.pending ? `Offline · ${e.pending} change(s) waiting` : 'Offline', detail: `${e.message} · retrying every ${this.roam.intervalSeconds()} s` }
       case 'locked':
         return { color: '#e5a34b', title: 'Passphrase needed', detail: e.message }
+      case 'waiting':
+        return { color: '#e5a34b', title: 'Waiting for the vault', detail: e.message }
       case 'error':
         return { color: '#e06c70', title: 'Sync error', detail: e.message }
       default:
@@ -374,12 +383,14 @@ export class SyncSettingsComponent {
   }
 
   canSyncNow(): boolean {
+    if (this.config.store.configRoam.enabled && this.roam.paused) return true
     const e = this.roam.engine
-    return !!e && e.status !== 'syncing' && e.status !== 'idle' && e.status !== 'locked'
+    return !!e && !['syncing', 'idle', 'locked', 'waiting'].includes(e.status)
   }
 
   doSyncNow(): void {
-    this.roam.engine?.reconcile()
+    if (this.roam.paused) this.roam.resume()
+    else this.roam.engine?.reconcile()
   }
 
   encryptionMode(): EncryptionMode {
@@ -505,10 +516,11 @@ export class SyncSettingsComponent {
           for (const k of ['enabled', 'adapter', 'syncIntervalSeconds', 'encryptionPassphrase']) {
             if (imported[k] !== undefined) target[k] = imported[k]
           }
+          // 0.4 exports say "s3" for any S3 store; a custom endpoint there means S3-compatible.
+          if ((imported.adapter ?? 's3') === 's3' && imported.s3?.endpoint) target.adapter = 's3-compatible'
           if (imported.s3 && typeof imported.s3 === 'object') Object.assign(target.s3, imported.s3)
           if (imported.categories && typeof imported.categories === 'object') Object.assign(target.categories, imported.categories)
           await this.config.save()
-          this.roam.normalizeProvider()
           if (target.enabled) this.roam.start()
           else this.roam.stop()
           this.importResult = { success: true, message: target.enabled ? 'Imported. Roaming started.' : 'Imported.' }
