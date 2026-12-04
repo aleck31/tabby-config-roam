@@ -54,7 +54,7 @@ class Device {
 
   constructor(name: string, store: MemoryStore, public config: Record<string, any>, platform = 'darwin') {
     this.engine = new RoamEngine(store, { load: () => this.state, save: s => { this.state = s } }, {
-      hostname: name,
+      deviceName: () => name,
       platform,
       readLocal: () => clone(this.config),
       writeLocal: async c => {

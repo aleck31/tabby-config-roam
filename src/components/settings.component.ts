@@ -220,8 +220,14 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
     <!-- MAINTENANCE -->
     <div *ngIf="activeTab === 'maintenance'">
       <h5>Plugin Info</h5>
+      <div class="form-group row">
+        <div class="col-6">
+          <label>Device name</label>
+          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.deviceName" [placeholder]="roam.hostname" (ngModelChange)="autoSave()">
+        </div>
+      </div>
       <div class="form-group">
-        <small class="text-muted">This device: {{ roam.hostname }} · Version: v{{ version }}</small>
+        <small class="text-muted">Shown on other devices as “last change by …”; defaults to the hostname. Version v{{ version }}</small>
       </div>
       <div class="form-group">
         <button class="btn btn-info" (click)="doCheckUpdate()" [disabled]="checkingUpdate">{{ checkingUpdate ? 'Checking...' : 'Check for Update' }}</button>

@@ -93,6 +93,10 @@ export class RoamService {
     return !!this.config.store.encrypted
   }
 
+  deviceName(): string {
+    return String(this.roam.deviceName ?? '').trim() || this.hostname
+  }
+
   intervalSeconds(): number {
     return Math.max(MIN_INTERVAL_SECONDS, Number(this.roam.syncIntervalSeconds) || DEFAULT_INTERVAL_SECONDS)
   }
@@ -105,7 +109,7 @@ export class RoamService {
     this.fingerprint = this.fingerprintOf()
     const scope = [this.roam.adapter === 's3-compatible' ? s3.endpoint : 'aws', s3.bucket, s3.prefix].join('|')
     this.engine = new RoamEngine(this.createStore(), new LocalStorageState(`tabby-config-roam:state:${scope}`), {
-      hostname: this.hostname,
+      deviceName: () => this.deviceName(),
       platform: process.platform,
       readLocal: () => (yaml.load(this.config.readRaw()) as Record<string, any>) ?? {},
       writeLocal: cfg => this.config.writeRaw(yaml.dump(cfg)),

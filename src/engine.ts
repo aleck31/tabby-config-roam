@@ -32,7 +32,8 @@ export interface CloudInfo {
 }
 
 export interface EngineHost {
-  readonly hostname: string
+  /** Shown to other devices as the author of a change. */
+  deviceName(): string
   /** `process.platform`; names this device's per-OS slot in the cloud document. */
   readonly platform: string
   readLocal(): Record<string, any>
@@ -155,7 +156,7 @@ export class RoamEngine {
           throw e
         }
         this.host.storePassphrase(passphrase)
-        this.remote = { ...remote, etag, encryption, updatedBy: this.host.hostname, updatedAt: new Date().toISOString() }
+        this.remote = { ...remote, etag, encryption, updatedBy: this.host.deviceName(), updatedAt: new Date().toISOString() }
         this.cloudEncrypted = !!encryption
         const saved = this.state.load()
         this.state.save({ etag, base: saved?.base ?? {}, encrypted: !!encryption })
@@ -279,7 +280,7 @@ export class RoamEngine {
         throw e
       }
       if (!this.store.conditionalWrites) this.host.log('This storage does not support conditional writes; concurrent edits fall back to last-writer-wins.', 'error')
-      this.remote = { etag, encryption, data, updatedBy: this.host.hostname, updatedAt: new Date().toISOString() }
+      this.remote = { etag, encryption, data, updatedBy: this.host.deviceName(), updatedAt: new Date().toISOString() }
       this.cloudEncrypted = !!encryption
       this.lastChange = this.remote
       this.state.save({ etag, base: mergedHashes, encrypted: !!encryption })
@@ -325,7 +326,7 @@ export class RoamEngine {
       format: 'tabby-config-roam',
       version: 2,
       updatedAt: new Date().toISOString(),
-      updatedBy: this.host.hostname,
+      updatedBy: this.host.deviceName(),
       encryption,
       data: encryption ? encryptData(data, await this.key(passphrase, encryption)) : data,
     }

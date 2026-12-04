@@ -8,6 +8,8 @@ export class SyncConfigProvider extends ConfigProvider {
       adapter: 's3',
       syncIntervalSeconds: 30,
       encryptionPassphrase: '',
+      /** Author name shown to other devices; empty means the hostname */
+      deviceName: '',
       categories: {
         profiles: true,
         vault: true,
