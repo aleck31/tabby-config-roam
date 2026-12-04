@@ -1,6 +1,6 @@
 import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
 import { roamedFields } from './categories'
-import { explode, applyKeys, hashAll, hashValue, merge3, diffCount, splitPlatform, HashMap, KeyMap } from './keyspace'
+import { explode, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, HashMap, KeyMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
 export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'error'
@@ -63,6 +63,16 @@ function isNetworkError(e: any): boolean {
 /** Base entries that belong to the currently roamed fields. */
 function onlyFields(base: HashMap, fields: string[]): HashMap {
   return Object.fromEntries(Object.entries(base).filter(([k]) => fields.includes(k.split(/[.#]/, 1)[0])))
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`
+}
+
+/** Up to three keys by their user-facing names, looking values up in `maps` in turn. */
+function describeKeys(keys: string[], ...maps: KeyMap[]): string {
+  const names = keys.slice(0, 3).map(k => describeKey(k, maps.find(m => m.has(k))?.get(k)))
+  return keys.length > 3 ? `${names.join(', ')} and ${keys.length - 3} more` : names.join(', ')
 }
 
 function sameEncryption(a: EncryptionParams | null, b: EncryptionParams | null): boolean {
@@ -249,7 +259,7 @@ export class RoamEngine {
     if (!saved && remote) {
       this.host.log(`Joined the cloud config last changed by ${remote.updatedBy}`)
     } else if (saved && conflicts.length) {
-      this.host.log(`This device and ${remote!.updatedBy} both changed ${conflicts.join(', ')}; kept the cloud value.`)
+      this.host.log(`This device and ${remote!.updatedBy} both changed ${describeKeys(conflicts, remoteKeys, local)}; kept the cloud value`)
     }
 
     const toLocal = diffCount(mergedHashes, localHashes)
@@ -259,12 +269,13 @@ export class RoamEngine {
       await this.host.writeLocal(next)
       // Until the push below lands, the cloud state is what both sides agree on.
       this.state.save({ etag: remote.etag, base: remoteHashes, encrypted: !!remote.encryption })
-      this.host.log(`Applied ${toLocal} change(s) from ${remote.updatedBy}`, 'success')
+      this.host.log(`Applied ${plural(toLocal, 'change')} from ${remote.updatedBy}: ${describeKeys(diffKeys(mergedHashes, localHashes), merged, local)}`, 'success')
       this.host.notify(`Config updated from ${remote.updatedBy}`)
     }
 
     const encryption = this.targetEncryption(remote, saved)
-    const toCloud = diffCount(mergedHashes, remoteHashes) + (!remoteSlot ? localPlatform.size : 0)
+    const uploads = [...new Set([...diffKeys(mergedHashes, remoteHashes), ...!remoteSlot ? localPlatform.keys() : []])]
+    const toCloud = uploads.length
     if (!remote || toCloud || !sameEncryption(encryption, remote.encryption)) {
       const [mergedPlatform, mergedShared] = splitPlatform(merged)
       const data = { ...remoteData }
@@ -284,7 +295,7 @@ export class RoamEngine {
       this.cloudEncrypted = !!encryption
       this.lastChange = this.remote
       this.state.save({ etag, base: mergedHashes, encrypted: !!encryption })
-      this.host.log(remote ? `Uploaded ${toCloud} change(s)` : 'Cloud config created from this device', 'success')
+      this.host.log(!remote ? 'Cloud config created from this device' : toCloud ? `Uploaded ${plural(toCloud, 'change')}: ${describeKeys(uploads, merged, remoteKeys)}` : 'Cloud config re-encrypted', 'success')
     } else if (!toLocal && (saved?.etag !== remote.etag || diffCount(saved.base, mergedHashes))) {
       this.state.save({ etag: remote.etag, base: mergedHashes, encrypted: !!remote.encryption })
     }

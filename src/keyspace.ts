@@ -95,6 +95,21 @@ export function hashAll(m: KeyMap): HashMap {
   return out
 }
 
+/** Keys whose hash differs between `a` and `b`, including keys missing on one side. */
+export function diffKeys(a: HashMap, b: HashMap): string[] {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => a[k] !== b[k])
+}
+
+/** A key as users know it: profile "prod", hotkey copy, terminal.fontSize. */
+export function describeKey(key: string, value: unknown): string {
+  const [, field, sep, rest] = /^([^.#]+)([.#]?)(.*)$/.exec(key) ?? []
+  const name = (value as any)?.name
+  if (sep === '#' && field === 'profiles') return `profile “${name ?? rest}”`
+  if (sep === '#' && field === 'groups') return `group “${name ?? rest}”`
+  if (sep === '.' && field === 'hotkeys') return `hotkey ${rest}`
+  return key
+}
+
 /** Number of keys whose hash differs between `a` and `b`, counting keys missing on one side. */
 export function diffCount(a: HashMap, b: HashMap): number {
   let n = 0

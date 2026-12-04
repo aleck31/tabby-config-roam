@@ -9,6 +9,7 @@ import { SYNC_CATEGORIES } from './categories'
 import { RoamEngine, RoamState, StateStore, describeCloudDocument } from './engine'
 
 export interface LogEntry {
+  /** ISO timestamp */
   time: string
   message: string
   level: 'info' | 'success' | 'error'
@@ -21,6 +22,8 @@ export interface TestStep {
 }
 
 export const MIN_INTERVAL_SECONDS = 10
+const LOG_KEY = 'tabby-config-roam:log'
+const LOG_LIMIT = 200
 export const DEFAULT_INTERVAL_SECONDS = 30
 
 /** Per-scope agreement state, kept out of config.yaml so saving it never fires config.changed$. */
@@ -41,10 +44,19 @@ class LocalStorageState implements StateStore {
   }
 }
 
+function loadLog(): LogEntry[] {
+  try {
+    const entries = JSON.parse(localStorage.getItem(LOG_KEY) ?? '[]')
+    return Array.isArray(entries) ? entries : []
+  } catch {
+    return []
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class RoamService {
   engine: RoamEngine | null = null
-  logs: LogEntry[] = []
+  logs: LogEntry[] = loadLog()
   readonly hostname = os.hostname()
   readonly platformLabel = ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[process.platform] ?? process.platform
 
@@ -103,6 +115,7 @@ export class RoamService {
 
   /** (Re)creates the engine from the current settings and runs a first reconcile. */
   start(): void {
+    const wasRunning = !!this.engine
     this.stop()
     if (!this.isConfigured()) return
     const s3 = this.roam.s3
@@ -125,10 +138,13 @@ export class RoamService {
     })
     this.timer = setInterval(() => this.engine?.reconcile(), this.intervalSeconds() * 1000)
     window.addEventListener('focus', this.onFocus)
+    if (!wasRunning) this.log(`Roaming started; checking the cloud every ${this.intervalSeconds()} s`)
     this.engine.reconcile()
   }
 
-  stop(): void {
+  /** `reason` is logged when roaming was running, e.g. when the user turns it off. */
+  stop(reason?: string): void {
+    if (reason && this.engine) this.log(reason)
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     window.removeEventListener('focus', this.onFocus)
@@ -174,7 +190,7 @@ export class RoamService {
     if (!this.isConfigured()) throw new Error('S3 storage is not configured')
     // Stop first so no reconcile queued after the deletion re-uploads this device's config.
     const engine = this.engine
-    this.stop()
+    this.stop('Roaming turned off')
     this.roam.enabled = false
     await this.config.save()
     if (engine) {
@@ -187,7 +203,7 @@ export class RoamService {
 
   private onConfigChanged(): void {
     if (!this.roam.enabled) {
-      if (this.engine) this.stop()
+      if (this.engine) this.stop('Roaming turned off')
     } else if (!this.engine || this.fingerprint !== this.fingerprintOf()) {
       this.start()
     } else {
@@ -216,8 +232,14 @@ export class RoamService {
     })
   }
 
+  /** Kept in localStorage, not config.yaml, so logging never fires config.changed$. */
   log(message: string, level: LogEntry['level'] = 'info'): void {
-    this.logs.unshift({ time: new Date().toLocaleTimeString(), message, level })
-    if (this.logs.length > 100) this.logs.pop()
+    this.logs = [{ time: new Date().toISOString(), message, level }, ...this.logs].slice(0, LOG_LIMIT)
+    localStorage.setItem(LOG_KEY, JSON.stringify(this.logs))
+  }
+
+  clearLog(): void {
+    this.logs = []
+    localStorage.removeItem(LOG_KEY)
   }
 }

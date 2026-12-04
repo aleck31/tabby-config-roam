@@ -254,12 +254,20 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
 
     <!-- LOGS -->
     <div *ngIf="activeTab === 'logs'">
-      <div class="form-group"><strong>{{ statusView().title }}</strong> <small class="text-muted">{{ statusView().detail }}</small></div>
-      <h5>Log</h5>
-      <div *ngIf="roam.logs.length === 0" class="text-muted">No activity yet.</div>
+      <div class="form-group d-flex align-items-center" style="gap: 0.5rem;">
+        <span [style.background]="statusView().color" style="width: 9px; height: 9px; border-radius: 50%; flex: none;"></span>
+        <strong>{{ statusView().title }}</strong>
+        <small *ngIf="statusView().detail" class="text-muted">· {{ statusView().detail }}</small>
+      </div>
+      <div class="d-flex align-items-center justify-content-between mt-3">
+        <h5 class="mb-0">Activity</h5>
+        <button class="btn btn-secondary" (click)="roam.clearLog()" [disabled]="!roam.logs.length">Clear Log</button>
+      </div>
+      <small class="text-muted d-block mb-2">Uploads, changes taken from the cloud and errors on this device; the last 200 are kept across restarts.</small>
+      <div *ngIf="!roam.logs.length" class="text-muted">Nothing synced yet. Uploads, changes from the cloud and errors will appear here.</div>
       <div style="max-height: 400px; overflow-y: auto; font-family: monospace; font-size: 12px;">
         <div *ngFor="let log of roam.logs" [class.text-danger]="log.level === 'error'" [class.text-success]="log.level === 'success'">
-          <small class="text-muted">{{ log.time }}</small> {{ log.message }}
+          <span class="text-muted">{{ logTime(log.time) }}</span>&nbsp;{{ log.message }}
         </div>
       </div>
     </div>
@@ -364,6 +372,12 @@ export class SyncSettingsComponent {
     }
   }
 
+  /** Entries from before ISO timestamps show as stored. */
+  logTime(time: string): string {
+    const d = new Date(time)
+    return isNaN(d.getTime()) ? time : d.toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+  }
+
   canSyncNow(): boolean {
     const e = this.roam.engine
     return !!e && e.status !== 'syncing' && e.status !== 'idle' && e.status !== 'locked'
@@ -395,7 +409,7 @@ export class SyncSettingsComponent {
   onToggle(): void {
     this.autoSave()
     if (this.config.store.configRoam.enabled) this.roam.start()
-    else this.roam.stop()
+    else this.roam.stop('Roaming turned off')
   }
 
   async doTest(): Promise<void> {
