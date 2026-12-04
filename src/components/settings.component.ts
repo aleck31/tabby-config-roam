@@ -131,8 +131,8 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         <div class="form-group row">
           <div class="col-6">
             <label>Profile</label>
-            <div class="d-flex align-items-center" style="gap: 0.5rem;">
-              <select class="form-control" style="flex: 1;" [(ngModel)]="config.store.configRoam.s3.profile" (ngModelChange)="autoSave()">
+            <div class="beside-icon">
+              <select class="form-control" [(ngModel)]="config.store.configRoam.s3.profile" (ngModelChange)="autoSave()">
                 <option value="" disabled>{{ profiles.length ? 'Choose a profile' : 'No profiles in ~/.aws' }}</option>
                 <option *ngFor="let p of profileOptions()" [value]="p.name">{{ p.name }} — {{ p.kind }}</option>
               </select>
@@ -268,6 +268,9 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
     .input-with-icon { position: relative; }
     .input-with-icon .form-control { padding-right: 2.5rem; }
     .input-with-icon .icon-btn { position: absolute; top: 50%; right: 0.5rem; transform: translateY(-50%); }
+    /* Icon just outside the field, so the field keeps the column width */
+    .beside-icon { position: relative; }
+    .beside-icon .icon-btn { position: absolute; top: 50%; left: 100%; margin-left: 0.5rem; transform: translateY(-50%); }
   `],
 })
 export class SyncSettingsComponent {
