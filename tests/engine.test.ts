@@ -212,6 +212,22 @@ describe('RoamEngine', () => {
     expect(store.doc().data.hotkeys).toBeUndefined()
   })
 
+  it('keeps a joining device\'s own vault instead of replacing it', async () => {
+    const store = new MemoryStore()
+    const a = new Device('A', store, { vault: { contents: 'vault-A' }, profiles: [{ id: 'p1', name: 'prod' }] })
+    const b = new Device('B', store, { vault: { contents: 'vault-B' } })
+    const c = new Device('C', store, {})
+    await a.sync()
+    await b.sync()
+    await c.sync()
+    expect(b.config.vault).toEqual({ contents: 'vault-B' })
+    expect(b.engine.vaultHeld).toBe(true)
+    expect(b.config.profiles).toHaveLength(1)
+    expect(store.doc().data.vault).toEqual({ contents: 'vault-A' })
+    expect(c.config.vault).toEqual({ contents: 'vault-A' })
+    expect(c.engine.vaultHeld).toBe(false)
+  })
+
   it('re-seeds an emptied cloud instead of deleting local settings', async () => {
     const { store, a, b } = await converged()
     await a.engine.clearCloud()

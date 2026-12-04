@@ -13,7 +13,7 @@ export const SYNC_CATEGORIES: SyncCategory[] = [
   {
     id: 'vault',
     label: 'Private keys, passwords',
-    fields: ['vault', 'encrypted'],
+    fields: ['vault'],
   },
   {
     id: 'appearance',
@@ -33,7 +33,7 @@ export const SYNC_CATEGORIES: SyncCategory[] = [
 ]
 
 /** Machine-specific or plugin-internal fields; never read from nor written to the cloud. */
-export const DEVICE_ONLY_FIELDS = ['version', 'configSync', 'configRoam', 'electronFlags', 'hacks']
+export const DEVICE_ONLY_FIELDS = ['version', 'configSync', 'configRoam', 'electronFlags', 'hacks', 'encrypted']
 
 /** Shared fields roamed by a device with the given category switches. */
 export function roamedFields(enabled: Record<string, boolean>): string[] {

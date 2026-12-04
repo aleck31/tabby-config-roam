@@ -186,16 +186,22 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
     <div *ngIf="activeTab === 'categories'">
       <p class="text-muted">Choose what roams on <strong>this device</strong>. A category you turn off stays local here: it is neither taken from nor sent to the cloud, and other devices keep roaming it.</p>
       <div class="form-group" *ngFor="let cat of categories" style="margin-bottom: 0.75rem;">
-        <label style="display: flex; align-items: center; gap: 0.5rem;">
+        <label *ngIf="!vaultBlocked(cat.id)" style="display: flex; align-items: center; gap: 0.5rem;">
           <input type="checkbox" [(ngModel)]="config.store.configRoam.categories[cat.id]" (ngModelChange)="autoSave()">
           <span><strong>{{ cat.id | titlecase }}</strong> — {{ cat.label }}</span>
         </label>
+        <label *ngIf="vaultBlocked(cat.id)" class="text-muted" style="display: flex; align-items: center; gap: 0.5rem;">
+          <input type="checkbox" [checked]="false" disabled>
+          <span><strong>{{ cat.id | titlecase }}</strong> — {{ cat.label }}</span>
+        </label>
+        <small *ngIf="vaultBlocked(cat.id)" class="text-muted d-block" style="margin-left: 1.5rem;">Not available while Tabby's “Encrypt config file” is on.</small>
+        <small *ngIf="cat.id === 'vault' && !vaultBlocked(cat.id) && roam.engine?.vaultHeld" class="text-warning d-block" style="margin-left: 1.5rem;">This device has its own vault, different from the cloud one, so it is kept here. To use the cloud vault, turn off this device's vault in Settings → Vault; its secrets will be replaced.</small>
       </div>
       <div class="p-2 mb-2" style="border-radius: 5px; background: rgba(127,127,127,0.12);">
         <small>Per operating system: <strong>hotkeys</strong>, <strong>terminal font</strong>, <strong>default profile</strong> and <strong>local shell profiles</strong> roam only between devices on the same OS (this device: {{ roam.platformLabel }}).</small>
       </div>
       <div class="p-2 mb-2" style="border-radius: 5px; background: rgba(127,127,127,0.12);">
-        <small>Tip: add SSH private keys with <strong>Add a private key → Vault</strong> so one entry works on every device; key files on disk have different paths on each machine.</small>
+        <small>Tip: with Vault roaming, add SSH private keys with <strong>Add a private key → Vault</strong> so one entry works on every device; key files on disk have different paths on each machine.</small>
       </div>
       <small class="text-muted">Never roamed: {{ deviceOnly }}.</small>
     </div>
@@ -295,6 +301,10 @@ export class SyncSettingsComponent {
     const s3 = this.config.store.configRoam.s3
     const fromProfile = s3.auth === 'profile' ? this.profiles.find(p => p.name === s3.profile)?.region : undefined
     return fromProfile ? `${fromProfile} (from profile)` : 'us-east-1'
+  }
+
+  vaultBlocked(categoryId: string): boolean {
+    return categoryId === 'vault' && this.roam.configEncrypted()
   }
 
   isS3Provider(): boolean {

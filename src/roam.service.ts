@@ -5,6 +5,7 @@ import * as os from 'os'
 import * as yaml from 'js-yaml'
 import { S3Adapter } from './adapters/s3.adapter'
 import { listProfiles } from './aws-profiles'
+import { SYNC_CATEGORIES } from './categories'
 import { RoamEngine, RoamState, StateStore, describeCloudDocument } from './engine'
 
 export interface LogEntry {
@@ -87,6 +88,11 @@ export class RoamService {
     }
   }
 
+  /** Tabby's "Encrypt config file": the vault is re-encrypted on every save, so it cannot roam as one blob. */
+  configEncrypted(): boolean {
+    return !!this.config.store.encrypted
+  }
+
   intervalSeconds(): number {
     return Math.max(MIN_INTERVAL_SECONDS, Number(this.roam.syncIntervalSeconds) || DEFAULT_INTERVAL_SECONDS)
   }
@@ -103,7 +109,8 @@ export class RoamService {
       platform: process.platform,
       readLocal: () => (yaml.load(this.config.readRaw()) as Record<string, any>) ?? {},
       writeLocal: cfg => this.config.writeRaw(yaml.dump(cfg)),
-      categories: () => this.roam.categories,
+      // Read per id: the config proxy does not reliably spread.
+      categories: () => Object.fromEntries(SYNC_CATEGORIES.map(c => [c.id, !!this.roam.categories[c.id] && !(c.id === 'vault' && this.configEncrypted())])),
       passphrase: () => this.roam.encryptionPassphrase || '',
       storePassphrase: p => {
         this.roam.encryptionPassphrase = p

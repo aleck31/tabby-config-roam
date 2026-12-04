@@ -1,6 +1,6 @@
 import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
 import { roamedFields } from './categories'
-import { explode, applyKeys, hashAll, merge3, diffCount, splitPlatform, HashMap } from './keyspace'
+import { explode, applyKeys, hashAll, hashValue, merge3, diffCount, splitPlatform, HashMap, KeyMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
 export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'error'
@@ -92,6 +92,8 @@ export class RoamEngine {
   lastChange: CloudInfo | null = null
   /** Local keys not yet in the cloud, as of the last attempt. */
   pending = 0
+  /** This device has its own vault that differs from the cloud's and has never been agreed on; it is not roamed. */
+  vaultHeld = false
 
   private remote: Remote | null = null
   private chain: Promise<unknown> = Promise.resolve()
@@ -205,10 +207,10 @@ export class RoamEngine {
 
   /** One reconcile attempt; returns true when the write lost a race and the attempt must be redone. */
   private async pass(): Promise<boolean> {
-    const fields = roamedFields(this.host.categories())
+    let fields = roamedFields(this.host.categories())
     const localConfig = this.host.readLocal()
-    const local = explode(localConfig, fields)
-    const localHashes = hashAll(local)
+    let local: KeyMap = explode(localConfig, fields)
+    let localHashes = hashAll(local)
     const saved = this.state.load()
     this.pending = diffCount(localHashes, onlyFields(saved?.base ?? {}, fields))
 
@@ -218,6 +220,17 @@ export class RoamEngine {
     this.remote = remote
     this.cloudEncrypted = remote ? !!remote.encryption : null
     this.lastChange = remote
+
+    // The vault is one encrypted blob: replacing a vault this device never shared would lose its secrets.
+    const held = fields.includes('vault') && localConfig.vault !== undefined && remote?.data.vault !== undefined
+      && !saved?.base?.vault && hashValue(localConfig.vault) !== hashValue(remote.data.vault)
+    if (held && !this.vaultHeld) this.host.log('This device has its own vault, different from the cloud one; it is kept here and not roamed.', 'error')
+    this.vaultHeld = held
+    if (held) {
+      fields = fields.filter(f => f !== 'vault')
+      local = explode(localConfig, fields)
+      localHashes = hashAll(local)
+    }
 
     // Per-OS keys come from this platform's slot; until a device of this OS creates it, local values stand.
     const slot = `@${this.host.platform}`

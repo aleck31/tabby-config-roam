@@ -25,9 +25,11 @@ Roam your [Tabby](https://github.com/Eugeny/tabby) config across devices via clo
 
 A category turned off on a device stays local there: it is neither taken from nor sent to the cloud, and other devices keep roaming it. Electron flags, hacks and this plugin's own settings never roam.
 
+**Vault** roams as Tabby's encrypted vault, so every device needs the same vault master passphrase. It is unavailable while Tabby's **Encrypt config file** option is on, and a device that already has its own, different vault keeps it instead of taking the cloud one.
+
 Hotkeys, terminal font, default profile and local shell profiles are kept **per operating system**: they roam between your Macs, between your Windows machines and between your Linux machines, but a Mac's ⌘ shortcuts or `/bin/zsh` profile never reach Windows.
 
-**SSH keys:** add private keys with **Add a private key → Vault** (Tabby's vault must be enabled). The key is stored inside Tabby's encrypted vault and roams with the Vault category, so one entry works on every device — unlike key file paths, which differ per machine. Without the vault, list each machine's key file in the profile: Tabby skips paths that do not exist on the current machine (printing a "Could not load private key" warning for each) and uses the one that does.
+**SSH keys:** with Vault roaming, add private keys with **Add a private key → Vault**. The key is stored inside Tabby's encrypted vault and roams with the Vault category, so one entry works on every device — unlike key file paths, which differ per machine. Without the vault, list each machine's key file in the profile: Tabby skips paths that do not exist on the current machine (printing a "Could not load private key" warning for each) and uses the one that does.
 
 ## Cloud File Structure
 
