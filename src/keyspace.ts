@@ -17,6 +17,20 @@ function isIdArray(v: unknown): v is { id: string }[] {
   return new Set(v.map(i => i.id)).size === v.length
 }
 
+/** Keys stored per operating system, since they only make sense on the OS that set them. */
+export function isPlatformKey(key: string, value: unknown): boolean {
+  return key === 'hotkeys' || key.startsWith('hotkeys.') || key === 'terminal.font' || key === 'terminal.profile'
+    || (key.startsWith('profiles#') && (value as any)?.type === 'local')
+}
+
+/** Splits into [per-OS keys, shared keys]. */
+export function splitPlatform(m: KeyMap): [KeyMap, KeyMap] {
+  const platform: KeyMap = new Map()
+  const shared: KeyMap = new Map()
+  for (const [k, v] of m) (isPlatformKey(k, v) ? platform : shared).set(k, v)
+  return [platform, shared]
+}
+
 export function explode(config: Record<string, any>, fields: string[]): KeyMap {
   const out: KeyMap = new Map()
   for (const f of fields) {

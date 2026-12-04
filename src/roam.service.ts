@@ -45,6 +45,7 @@ export class RoamService {
   engine: RoamEngine | null = null
   logs: LogEntry[] = []
   readonly hostname = os.hostname()
+  readonly platformLabel = ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[process.platform] ?? process.platform
 
   private timer: any = null
   private fingerprint = ''
@@ -99,6 +100,7 @@ export class RoamService {
     const scope = [this.roam.adapter === 's3-compatible' ? s3.endpoint : 'aws', s3.bucket, s3.prefix].join('|')
     this.engine = new RoamEngine(this.createStore(), new LocalStorageState(`tabby-config-roam:state:${scope}`), {
       hostname: this.hostname,
+      platform: process.platform,
       readLocal: () => (yaml.load(this.config.readRaw()) as Record<string, any>) ?? {},
       writeLocal: cfg => this.config.writeRaw(yaml.dump(cfg)),
       categories: () => this.roam.categories,

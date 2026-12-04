@@ -1,6 +1,6 @@
 import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
 import { roamedFields } from './categories'
-import { explode, applyKeys, hashAll, merge3, diffCount, HashMap } from './keyspace'
+import { explode, applyKeys, hashAll, merge3, diffCount, splitPlatform, HashMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
 export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'error'
@@ -33,6 +33,8 @@ export interface CloudInfo {
 
 export interface EngineHost {
   readonly hostname: string
+  /** `process.platform`; names this device's per-OS slot in the cloud document. */
+  readonly platform: string
   readLocal(): Record<string, any>
   writeLocal(config: Record<string, any>): Promise<void>
   categories(): Record<string, boolean>
@@ -217,7 +219,15 @@ export class RoamEngine {
     this.cloudEncrypted = remote ? !!remote.encryption : null
     this.lastChange = remote
 
-    const remoteKeys = explode(remote?.data ?? {}, fields)
+    // Per-OS keys come from this platform's slot; until a device of this OS creates it, local values stand.
+    const slot = `@${this.host.platform}`
+    const remoteData = remote?.data ?? {}
+    const remoteSlot: Record<string, any> | undefined = remoteData[slot]
+    const localPlatform = splitPlatform(local)[0]
+    const remoteKeys = new Map([
+      ...splitPlatform(explode(remoteData, fields))[1],
+      ...remoteSlot ? splitPlatform(explode(remoteSlot, fields))[0] : localPlatform,
+    ])
     const remoteHashes = hashAll(remoteKeys)
     // An emptied cloud is a fresh start, not a deletion of every key.
     const { merged, conflicts } = merge3(remote ? saved?.base ?? null : null, local, remoteKeys)
@@ -231,7 +241,7 @@ export class RoamEngine {
     const toLocal = diffCount(mergedHashes, localHashes)
     if (toLocal && remote) {
       const next = { ...localConfig }
-      applyKeys(next, merged, fields, remote.data, localConfig)
+      applyKeys(next, merged, fields, remoteData, remoteSlot ?? {}, localConfig)
       await this.host.writeLocal(next)
       // Until the push below lands, the cloud state is what both sides agree on.
       this.state.save({ etag: remote.etag, base: remoteHashes, encrypted: !!remote.encryption })
@@ -240,10 +250,14 @@ export class RoamEngine {
     }
 
     const encryption = this.targetEncryption(remote, saved)
-    const toCloud = diffCount(mergedHashes, remoteHashes)
+    const toCloud = diffCount(mergedHashes, remoteHashes) + (!remoteSlot ? localPlatform.size : 0)
     if (!remote || toCloud || !sameEncryption(encryption, remote.encryption)) {
-      const data = { ...remote?.data ?? {} }
-      applyKeys(data, merged, fields, remote?.data ?? {}, localConfig)
+      const [mergedPlatform, mergedShared] = splitPlatform(merged)
+      const data = { ...remoteData }
+      applyKeys(data, mergedShared, fields, remoteData, localConfig)
+      const slotData = { ...remoteSlot ?? {} }
+      applyKeys(slotData, mergedPlatform, fields, remoteSlot ?? {}, localConfig)
+      if (remoteSlot || Object.keys(slotData).length) data[slot] = slotData
       let etag: string
       try {
         etag = await this.store.put(await this.seal(data, encryption, this.host.passphrase()), remote ? { ifMatch: remote.etag } : { ifNoneMatch: '*' })

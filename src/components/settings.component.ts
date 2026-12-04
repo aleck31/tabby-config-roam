@@ -191,6 +191,12 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
           <span><strong>{{ cat.id | titlecase }}</strong> — {{ cat.label }}</span>
         </label>
       </div>
+      <div class="p-2 mb-2" style="border-radius: 5px; background: rgba(127,127,127,0.12);">
+        <small>Per operating system: <strong>hotkeys</strong>, <strong>terminal font</strong>, <strong>default profile</strong> and <strong>local shell profiles</strong> roam only between devices on the same OS (this device: {{ roam.platformLabel }}).</small>
+      </div>
+      <div class="p-2 mb-2" style="border-radius: 5px; background: rgba(127,127,127,0.12);">
+        <small>Tip: add SSH private keys with <strong>Add a private key → Vault</strong> so one entry works on every device; key files on disk have different paths on each machine.</small>
+      </div>
       <small class="text-muted">Never roamed: {{ deviceOnly }}.</small>
     </div>
 

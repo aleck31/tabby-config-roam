@@ -52,9 +52,10 @@ class Device {
   writes = 0
   engine: RoamEngine
 
-  constructor(name: string, store: MemoryStore, public config: Record<string, any>) {
+  constructor(name: string, store: MemoryStore, public config: Record<string, any>, platform = 'darwin') {
     this.engine = new RoamEngine(store, { load: () => this.state, save: s => { this.state = s } }, {
       hostname: name,
+      platform,
       readLocal: () => clone(this.config),
       writeLocal: async c => {
         this.config = clone(c)
@@ -152,7 +153,7 @@ describe('RoamEngine', () => {
     expect(b.engine.status).toBe('synced')
     expect(b.config.hotkeys.paste).toEqual(['A-V'])
     expect(store.doc().data.profiles.map((p: any) => p.id)).toEqual(['p1', 'p2', 'p3'])
-    expect(store.doc().data.hotkeys.paste).toEqual(['A-V'])
+    expect(store.doc().data['@darwin'].hotkeys.paste).toEqual(['A-V'])
   })
 
   it('propagates a deleted profile', async () => {
@@ -173,7 +174,42 @@ describe('RoamEngine', () => {
     await b.sync()
     expect(b.config.hotkeys.copy).toEqual(['B-local'])
     expect(b.config.profiles[0].name).toBe('from-A')
-    expect(store.doc().data.hotkeys.copy).toEqual(['A-cloud'])
+    expect(store.doc().data['@darwin'].hotkeys.copy).toEqual(['A-cloud'])
+  })
+
+  it('roams hotkeys, font and local shell profiles only between devices on the same OS', async () => {
+    const store = new MemoryStore()
+    const mac = new Device('mac', store, {
+      profiles: [{ id: 'ssh1', type: 'ssh', name: 'prod' }, { id: 'zsh', type: 'local', name: 'zsh' }],
+      hotkeys: { copy: ['⌘-C'] },
+      terminal: { font: 'Menlo', colorScheme: 'dark' },
+    })
+    const win = new Device('win', store, {
+      profiles: [{ id: 'pwsh', type: 'local', name: 'PowerShell' }],
+      hotkeys: { copy: ['Ctrl-Shift-C'] },
+      terminal: { font: 'Consolas' },
+    }, 'win32')
+    const mac2 = new Device('mac2', store, {})
+    await mac.sync()
+    await win.sync()
+    await mac.sync()
+    await mac2.sync()
+
+    expect(win.config.hotkeys.copy).toEqual(['Ctrl-Shift-C'])
+    expect(win.config.terminal).toEqual({ font: 'Consolas', colorScheme: 'dark' })
+    expect(win.config.profiles.map((p: any) => p.id).sort()).toEqual(['pwsh', 'ssh1'])
+    expect(mac.config.profiles.map((p: any) => p.id).sort()).toEqual(['ssh1', 'zsh'])
+    expect(mac.config.hotkeys.copy).toEqual(['⌘-C'])
+    expect(mac2.config.hotkeys.copy).toEqual(['⌘-C'])
+    expect(mac2.config.terminal.font).toEqual('Menlo')
+
+    win.config.profiles.find((p: any) => p.id === 'ssh1').name = 'prod-renamed'
+    win.config.hotkeys.paste = ['Ctrl-Shift-V']
+    await win.sync()
+    await mac.sync()
+    expect(mac.config.profiles.find((p: any) => p.id === 'ssh1').name).toBe('prod-renamed')
+    expect(mac.config.hotkeys.paste).toBeUndefined()
+    expect(store.doc().data.hotkeys).toBeUndefined()
   })
 
   it('re-seeds an emptied cloud instead of deleting local settings', async () => {
