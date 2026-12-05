@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Installing the plugin no longer pulls a second copy of Angular, tabby-core and their dependencies (about 100 packages) into Tabby's plugin folder; the next install through Tabby removes the ones already there
+
 ## v0.5.2 — 2026-12-05
 
 ### Changed
