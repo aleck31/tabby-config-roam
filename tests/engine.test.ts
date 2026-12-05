@@ -792,6 +792,36 @@ describe('RoamEngine', () => {
     expect(store.doc().data.profiles.map((p: any) => p.id)).toContain('p9')
   })
 
+  it('logs nothing from an abandoned check that resumes later', async () => {
+    const { store, a, b } = await converged()
+    b.config.profiles[0].name = 'prod-b'
+    await b.sync()
+    a.config.profiles[0].name = 'prod-a'
+    a.engine.passTimeoutMs = 50
+    let release: () => void = () => undefined
+    store.beforeGet = () => new Promise<void>(r => { release = r })
+    await a.engine.reconcile()
+    const logs = a.logs.length
+    release()
+    await new Promise(r => setTimeout(r, 20))
+    expect(a.logs.slice(logs)).toEqual([])
+    await a.engine.reconcile()
+    expect(a.logs.slice(logs).filter(l => l.includes('both changed'))).toHaveLength(1)
+  })
+
+  it('moves this device\'s own profiles to Ungrouped when another device deletes their group', async () => {
+    const store = new MemoryStore()
+    const a = new Device('A', store, { groups: [{ id: 'g1', name: 'Lab' }], profiles: [{ id: 's1', type: 'ssh', name: 'one', group: 'g1' }] })
+    const b = new Device('B', store, { profiles: [{ id: 'serial:custom:board', type: 'serial', name: 'board', group: 'g1', options: { port: 'COM3' } }] }, 'win32')
+    await a.sync(); await b.sync(); await a.sync()
+    // Tabby's deleteProfileGroup drops the group and ungroups its profiles.
+    a.config.groups = []
+    delete a.config.profiles[0].group
+    await a.sync(); await b.sync()
+    expect(b.config.groups ?? []).toEqual([])
+    expect(b.config.profiles.map((p: any) => [p.name, p.group])).toEqual([['board', undefined], ['one', undefined]])
+  })
+
   it('never roams the plugin blacklist, which could disable this plugin everywhere', async () => {
     const store = new MemoryStore()
     const a = new Device('A', store, { enableWelcomeTab: false, pluginBlacklist: ['tabby-config-roam'] })

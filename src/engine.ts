@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto'
 import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
 import { roamedFields } from './categories'
-import { explode, withEffective, stripDefaults, compareAs, sharedGroupBase, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
+import { explode, withEffective, stripDefaults, compareAs, sharedGroupBase, ungroupDeviceOnly, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
 export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'waiting' | 'unencrypted' | 'error'
@@ -393,6 +393,8 @@ export class RoamEngine {
     const cached = this.remote && saved && this.remote.etag && this.remote.etag === saved.etag ? this.remote : null
     const res = await this.store.get(cached?.etag)
     const remote = res.kind === 'not-modified' ? cached : res.kind === 'missing' ? null : await this.open(res.body, res.etag)
+    // An abandoned check that resumes would log and show a state that is no longer current.
+    if (generation !== this.generation) return false
     this.remote = remote
     this.cloudEncrypted = remote ? !!remote.encryption : null
     this.lastChange = remote
@@ -456,6 +458,7 @@ export class RoamEngine {
       if (diffCount(hashAll(explodeLocal(fresh)), localHashes)) return true
       const next = { ...fresh }
       applyKeys(next, merged, fields, remoteData, remoteSlot ?? {}, fresh)
+      if (fields.includes('groups')) ungroupDeviceOnly(fresh, next)
       const written = hashAll(explodeLocal(next))
       guard()
       await this.host.writeLocal(next)

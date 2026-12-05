@@ -90,6 +90,20 @@ function isDeviceOnlyItem(f: string, item: any): boolean {
   return item.type === 'local' || item.type === 'serial' || (item.type === 'split-layout' && !roamingLayout((item.options as any)?.recoveryToken))
 }
 
+/** This device's own profiles in a group another device deleted go to Ungrouped, as Tabby's own group deletion does. */
+export function ungroupDeviceOnly(before: Record<string, any>, after: Record<string, any>): void {
+  if (!Array.isArray(after.profiles)) return
+  const ids = (c: Record<string, any>): string[] => (Array.isArray(c.groups) ? c.groups : []).map((g: any) => g?.id)
+  const kept = new Set(ids(after))
+  const lost = new Set(ids(before).filter(id => !kept.has(id)))
+  after.profiles = after.profiles.map((p: any) => {
+    if (!isDeviceOnlyItem('profiles', p) || !lost.has(p.group)) return p
+    const ungrouped = { ...p }
+    delete ungrouped.group
+    return ungrouped
+  })
+}
+
 /** `item` without the parts that stay on each device. */
 function sharedItem(f: string, item: any): any {
   if (f !== 'groups' || !isPlainObject(item?.defaults) || !DEVICE_ONLY_GROUP_DEFAULTS.some(k => k in item.defaults)) return item
