@@ -25,6 +25,9 @@ function itemKeys(list: { id: string }[]): string[] {
   })
 }
 
+/** Sub-keys that name something on this machine only (a display, a screen, an install path); they never roam. */
+export const DEVICE_ONLY_KEYS = ['ssh.x11Display', 'ssh.winSCPPath', 'appearance.dockScreen']
+
 /** Keys stored per operating system, since they only make sense on the OS that set them. */
 export function isPlatformKey(key: string, value: unknown): boolean {
   return key === 'hotkeys' || key.startsWith('hotkeys.') || key === 'terminal.font' || key === 'terminal.profile'
@@ -122,7 +125,8 @@ export function explode(config: Record<string, any>, fields: string[], defaults:
       itemKeys(v).forEach((key, i) => out.set(`${f}#${key}`, v[i]))
     } else if (!ATOMIC_FIELDS.includes(f) && isPlainObject(v) && Object.keys(v).length) {
       for (const [k, sub] of Object.entries(v)) {
-        if (sub !== undefined && (keep.has(`${f}.${k}`) || !isDefault(sub, defaults[f]?.[k]))) out.set(`${f}.${k}`, sub)
+        if (sub === undefined || DEVICE_ONLY_KEYS.includes(`${f}.${k}`)) continue
+        if (keep.has(`${f}.${k}`) || !isDefault(sub, defaults[f]?.[k])) out.set(`${f}.${k}`, sub)
       }
     } else {
       out.set(f, v)
@@ -151,13 +155,21 @@ export function applyKeys(target: Record<string, any>, merged: KeyMap, fields: s
       for (const id of items.keys()) order.add(id)
       target[f] = [...order].map(id => items.get(id))
     } else if (subs.length) {
-      target[f] = Object.fromEntries(subs)
+      target[f] = { ...deviceOnly(target[f], f), ...Object.fromEntries(subs) }
     } else if (merged.has(f)) {
       target[f] = merged.get(f)
+    } else if (Object.keys(deviceOnly(target[f], f)).length) {
+      target[f] = deviceOnly(target[f], f)
     } else if (!isEmptyContainer(target[f])) {
       delete target[f]
     }
   }
+}
+
+/** The device-only sub-keys `value` holds, which a rebuilt field keeps. */
+function deviceOnly(value: unknown, f: string): Record<string, unknown> {
+  if (!isPlainObject(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter(([k]) => DEVICE_ONLY_KEYS.includes(`${f}.${k}`)))
 }
 
 function stable(v: unknown): string {

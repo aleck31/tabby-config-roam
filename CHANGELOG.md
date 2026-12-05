@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The SSH X11 display, the WinSCP path and the screen the window docks to are kept on each device instead of roaming
 - With several Tabby windows open, a window left waiting on a confirmation dialog could keep syncing after another window had taken over and push an outdated config; it now writes nothing and asks you to try the action again
 - A storage service that accepts conditional writes but ignores them is now detected before the first write, and roaming warns once instead of silently losing one device's edit when two devices save at the same moment
 - Clear Cloud Data could be undone by a device that polled mid-clear and re-adopted the old 0.5.0 `config.json`, reverting every device to it; the old file is now deleted first

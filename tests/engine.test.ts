@@ -511,6 +511,22 @@ describe('RoamEngine', () => {
     expect(store.doc().data.profiles[0].options.algorithms).toBeUndefined()
   })
 
+  it('keeps device-only settings such as the X11 display on each device, while the rest of the field roams', async () => {
+    const store = new MemoryStore()
+    const a = new Device('A', store, { ssh: { x11Display: 'a:0', verifyHostKeys: true } })
+    const b = new Device('B', store, { ssh: { x11Display: 'b:1' } })
+    await a.sync(); await b.sync(); await a.sync()
+    // A value an older version put in the cloud stays there for it, untouched by newer devices.
+    const doc = store.doc()
+    doc.data.ssh.x11Display = 'old:0'
+    store.body = Buffer.from(JSON.stringify(doc)); store.etag = '"seeded"'
+    a.config.ssh.verifyHostKeys = false
+    await a.sync(); await b.sync()
+    expect(b.config.ssh).toEqual({ x11Display: 'b:1', verifyHostKeys: false })
+    expect(a.config.ssh.x11Display).toBe('a:0')
+    expect(store.doc().data.ssh).toEqual({ x11Display: 'old:0', verifyHostKeys: false })
+  })
+
   it('never roams the plugin blacklist, which could disable this plugin everywhere', async () => {
     const store = new MemoryStore()
     const a = new Device('A', store, { enableWelcomeTab: false, pluginBlacklist: ['tabby-config-roam'] })
