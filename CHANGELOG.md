@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- The log names this device when roaming starts and records device renames
+
 ### Fixed
 
 - Importing settings whose AWS profile is not on this device says so and leaves roaming off until you pick one

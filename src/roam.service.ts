@@ -73,6 +73,7 @@ export class RoamService {
   private engine: RoamEngine | null = null
   private timer: any = null
   private storageFingerprint = ''
+  private loggedName = ''
   private runningInterval = 0
   private lease: LeaderLease
   private bus: WindowBus
@@ -249,7 +250,8 @@ export class RoamService {
     })
     this.timer = setInterval(() => this.check(), this.intervalSeconds() * 1000)
     window.addEventListener('focus', this.onFocus)
-    if (!wasRunning) this.log(`Roaming started (v${PLUGIN_VERSION}); checking the cloud every ${this.intervalSeconds()} s`)
+    if (!wasRunning) this.log(`Roaming started on “${this.deviceName()}” (v${PLUGIN_VERSION}); checking the cloud every ${this.intervalSeconds()} s`)
+    this.loggedName = this.deviceName()
     this.engine.reconcile()
   }
 
@@ -362,6 +364,11 @@ export class RoamService {
   /** Leader only; other windows follow the config the leader roams. */
   private onConfigChanged(): void {
     if (!this.lease.isLeader) return
+    // Runs after typing pauses, so a rename is logged once.
+    if (this.engine && this.deviceName() !== this.loggedName) {
+      this.loggedName = this.deviceName()
+      this.log(`Device name changed to “${this.loggedName}”`)
+    }
     if (!this.roam.enabled) {
       if (this.engine) this.halt('Roaming turned off')
     } else if (!this.engine) {
