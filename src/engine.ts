@@ -52,6 +52,10 @@ export interface EngineHost {
   notify(message: string): void
 }
 
+/** Checks that failed this many times in a row are retried only every BACKOFF_MS. */
+export const BACKOFF_AFTER = 3
+export const BACKOFF_MS = 5 * 60_000
+
 /** The cloud config is encrypted and this device cannot open it. */
 export class LockedError extends Error {}
 
@@ -121,6 +125,8 @@ export class RoamEngine {
   pending = 0
   /** This device has its own vault that differs from the cloud's and has never been agreed on; it is not roamed. */
   vaultHeld = false
+  /** Failed checks in a row; waiting for a passphrase or the vault does not count. */
+  failures = 0
 
   private remote: Remote | null = null
   private chain: Promise<unknown> = Promise.resolve()
@@ -130,6 +136,11 @@ export class RoamEngine {
   private lastFailure = ''
 
   constructor(private store: RoamStore, private state: StateStore, private host: EngineHost) {}
+
+  /** True while scheduled checks should wait: after BACKOFF_AFTER failures, at most one check per BACKOFF_MS. */
+  backingOff(now: number = Date.now()): boolean {
+    return this.failures >= BACKOFF_AFTER && !!this.lastCheckedAt && now - this.lastCheckedAt.getTime() < BACKOFF_MS
+  }
 
   get conditionalWrites(): boolean {
     return this.store.conditionalWrites
@@ -220,8 +231,10 @@ export class RoamEngine {
       this.status = 'synced'
       this.message = ''
       this.lastFailure = ''
+      this.failures = 0
     } catch (e: any) {
       this.status = e instanceof LockedError ? 'locked' : e instanceof WaitingError ? 'waiting' : isNetworkError(e) ? 'offline' : 'error'
+      if (this.status === 'offline' || this.status === 'error') this.failures++
       this.message = e?.message || String(e)
       const failure = `${this.status}: ${this.message}`
       if (failure !== this.lastFailure) this.host.log(this.message, 'error')

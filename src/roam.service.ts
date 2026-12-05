@@ -7,8 +7,9 @@ import * as yaml from 'js-yaml'
 import { S3Adapter } from './adapters/s3.adapter'
 import { listProfiles } from './aws-profiles'
 import { SYNC_CATEGORIES } from './categories'
-import { RoamEngine, RoamStatus, CloudInfo, describeCloudDocument } from './engine'
+import { RoamEngine, RoamStatus, CloudInfo, describeCloudDocument, BACKOFF_AFTER, BACKOFF_MS } from './engine'
 import { LocalStorageState } from './state'
+import { S3_FIELDS, StorageSettings } from './storage-settings'
 import { LeaderLease, WindowBus, WindowRequest, BEAT_MS, VIEW_KEY } from './windows'
 
 declare const PLUGIN_VERSION: string
@@ -37,10 +38,13 @@ export interface RoamView {
   cloudEncrypted: boolean | null
   vaultHeld: boolean
   pending: number
-  paused: boolean
+  /** Failed checks in a row: scheduled checks run only every BACKOFF_MINUTES. */
+  backoff: boolean
 }
 
-const IDLE_VIEW: RoamView = { running: false, status: 'idle', message: '', lastCheckedAt: null, lastChange: null, cloudEncrypted: null, vaultHeld: false, pending: 0, paused: false }
+export const BACKOFF_MINUTES = BACKOFF_MS / 60_000
+
+const IDLE_VIEW: RoamView = { running: false, status: 'idle', message: '', lastCheckedAt: null, lastChange: null, cloudEncrypted: null, vaultHeld: false, pending: 0, backoff: false }
 
 export const MIN_INTERVAL_SECONDS = 10
 const LOG_KEY = 'tabby-config-roam:log'
@@ -62,8 +66,6 @@ function loadLog(): LogEntry[] {
  */
 @Injectable({ providedIn: 'root' })
 export class RoamService {
-  /** Storage settings changed while roaming; roaming waits for Sync Now so half-typed settings never get a cloud config. */
-  paused = false
   logs: LogEntry[] = loadLog()
   readonly hostname = os.hostname()
   readonly platformLabel = ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[process.platform] ?? process.platform
@@ -78,7 +80,7 @@ export class RoamService {
   private published = ''
   private onFocus = (): void => {
     const last = this.engine?.lastCheckedAt?.getTime() ?? 0
-    if (Date.now() - last > MIN_INTERVAL_SECONDS * 1000) this.engine?.reconcile()
+    if (Date.now() - last > MIN_INTERVAL_SECONDS * 1000) this.check()
   }
 
   constructor(
@@ -110,7 +112,7 @@ export class RoamService {
   get view(): RoamView {
     if (!this.lease.isLeader) return this.followerView
     const e = this.engine
-    if (!e) return { ...IDLE_VIEW, paused: this.paused }
+    if (!e) return IDLE_VIEW
     return {
       running: true,
       status: e.status,
@@ -120,7 +122,7 @@ export class RoamService {
       cloudEncrypted: e.cloudEncrypted,
       vaultHeld: e.vaultHeld,
       pending: e.pending,
-      paused: false,
+      backoff: e.failures >= BACKOFF_AFTER,
     }
   }
 
@@ -140,10 +142,29 @@ export class RoamService {
     }
   }
 
-  isConfigured(): boolean {
+  /** The applied storage settings, as a plain value. */
+  storageSettings(): StorageSettings {
     const s3 = this.roam.s3
+    return { adapter: this.roam.adapter, s3: Object.fromEntries(S3_FIELDS.map(f => [f, s3[f] ?? ''])) as StorageSettings['s3'] }
+  }
+
+  /** Saves `settings` and, when roaming is on, reconnects with them at once. */
+  async applyStorage(settings: StorageSettings): Promise<void> {
+    this.roam.adapter = settings.adapter
+    for (const f of S3_FIELDS) this.roam.s3[f] = settings.s3[f]
+    await this.config.save()
+    this.log('Storage settings applied')
+    if (this.lease.isLeader) {
+      if (this.roam.enabled) this.run()
+    } else {
+      await this.bus.send('restart')
+    }
+  }
+
+  isConfigured(settings: StorageSettings = this.storageSettings()): boolean {
+    const s3 = settings.s3
     const keys = !!(s3.accessKeyId && s3.secretAccessKey)
-    switch (this.roam.adapter) {
+    switch (settings.adapter) {
       case 's3': return !!s3.bucket && (s3.auth === 'profile' ? !!s3.profile : keys)
       case 's3-compatible': return !!(s3.bucket && s3.endpoint) && keys
       default: return false
@@ -169,17 +190,21 @@ export class RoamService {
     else this.bus.send('start').catch(() => undefined)
   }
 
-  /** `reason` is logged when roaming was running, e.g. when the user turns it off. */
+  /** `reason`, e.g. the user turning roaming off, goes to the log. */
   stop(reason?: string): void {
     if (this.lease.isLeader) this.halt(reason)
     else this.bus.send('stop', reason).catch(() => undefined)
   }
 
-  /** Checks the cloud now, or continues after a pause for changed storage settings. */
+  /** Checks the cloud now, even while failing checks are backing off. */
   async syncNow(): Promise<void> {
     if (!this.lease.isLeader) return this.bus.send('sync')
-    if (this.paused) this.run()
-    else await this.engine?.reconcile()
+    await this.engine?.reconcile()
+  }
+
+  /** A scheduled check, skipped while backing off. */
+  private check(): void {
+    if (this.engine && !this.engine.backingOff()) this.engine.reconcile()
   }
 
   unlock(passphrase: string): Promise<void> {
@@ -200,7 +225,6 @@ export class RoamService {
   private run(): void {
     const wasRunning = !!this.engine
     this.halt()
-    this.paused = false
     if (!this.isConfigured()) return
     const s3 = this.roam.s3
     this.storageFingerprint = this.storageFingerprintOf()
@@ -222,14 +246,14 @@ export class RoamService {
       log: (m, l) => this.log(m, l),
       notify: m => this.notifications.info(m),
     })
-    this.timer = setInterval(() => this.engine?.reconcile(), this.intervalSeconds() * 1000)
+    this.timer = setInterval(() => this.check(), this.intervalSeconds() * 1000)
     window.addEventListener('focus', this.onFocus)
     if (!wasRunning) this.log(`Roaming started (v${PLUGIN_VERSION}); checking the cloud every ${this.intervalSeconds()} s`)
     this.engine.reconcile()
   }
 
   private halt(reason?: string): void {
-    if (reason && this.engine) this.log(reason)
+    if (reason) this.log(reason)
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     window.removeEventListener('focus', this.onFocus)
@@ -237,9 +261,10 @@ export class RoamService {
   }
 
   /** Runs the storage operations roaming uses, step by step, leaving nothing behind. */
-  async testConnection(): Promise<TestStep[]> {
-    if (!this.isConfigured()) return [{ label: 'Settings', state: 'error', detail: 'Fill in the storage settings and credentials first.' }]
-    const store = this.createStore()
+  /** Tests `settings`, applied or not, leaving nothing behind. */
+  async testConnection(settings: StorageSettings = this.storageSettings()): Promise<TestStep[]> {
+    if (!this.isConfigured(settings)) return [{ label: 'Settings', state: 'error', detail: 'Fill in the storage settings and credentials first.' }]
+    const store = this.createStore(settings)
     const steps: TestStep[] = []
     try {
       const res = await store.get()
@@ -301,6 +326,7 @@ export class RoamService {
   private async handle(request: WindowRequest): Promise<void> {
     switch (request.action) {
       case 'start': if (!this.engine) this.run(); return
+      case 'restart': if (this.roam.enabled) this.run(); return
       case 'stop': this.halt(request.arg); return
       case 'sync': return this.syncNow()
       case 'focus': this.onFocus(); return
@@ -336,17 +362,11 @@ export class RoamService {
   private onConfigChanged(): void {
     if (!this.lease.isLeader) return
     if (!this.roam.enabled) {
-      this.paused = false
       if (this.engine) this.halt('Roaming turned off')
-    } else if (this.paused) {
-      // Waits for Sync Now.
     } else if (!this.engine) {
       this.run()
-    } else if (this.storageFingerprint !== this.storageFingerprintOf()) {
-      this.halt()
-      this.paused = true
-      this.log('Storage settings changed; roaming paused until you click Sync Now')
-    } else if (this.runningInterval !== this.intervalSeconds()) {
+    } else if (this.storageFingerprint !== this.storageFingerprintOf() || this.runningInterval !== this.intervalSeconds()) {
+      // Storage changes only arrive applied (Apply, Import), so reconnecting is safe.
       this.run()
     } else {
       this.engine.reconcile()
@@ -359,9 +379,9 @@ export class RoamService {
     return JSON.stringify([this.roam.adapter, s3.region, s3.bucket, s3.prefix, s3.auth, s3.profile, s3.accessKeyId, s3.secretAccessKey, s3.endpoint])
   }
 
-  private createStore(): S3Adapter {
-    const s3 = this.roam.s3
-    const compatible = this.roam.adapter === 's3-compatible'
+  private createStore(settings: StorageSettings = this.storageSettings()): S3Adapter {
+    const s3 = settings.s3
+    const compatible = settings.adapter === 's3-compatible'
     const byProfile = !compatible && s3.auth === 'profile'
     return new S3Adapter({
       region: s3.region || (byProfile ? listProfiles().find(p => p.name === s3.profile)?.region : '') || '',

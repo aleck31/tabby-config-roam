@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Storage settings take effect only when you click **Apply** (with **Discard** to drop edits); browsing providers or typing no longer pauses roaming, and roaming never pauses on its own
+- After three failed checks in a row, roaming retries every 5 minutes until one succeeds; **Sync Now** always tries at once
+
+### Fixed
+
+- Turning roaming off is always logged
+
 ## v0.5.0 — 2026-12-05
 
 **Upgrade every device.** The cloud data format changed: 0.4.x and 0.5 cannot roam on the same prefix. The first device on 0.5 creates `config.json` from its local config and the others join it. Files left by 0.4 (`manifest.json`, `*.enc`, `master.key`) are no longer used; delete them once every device runs 0.5.

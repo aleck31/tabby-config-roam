@@ -1,6 +1,8 @@
-import { Component } from '@angular/core'
+import { Component, OnDestroy } from '@angular/core'
+import { Subscription } from 'rxjs'
 import { ConfigService } from 'tabby-core'
-import { RoamService, MIN_INTERVAL_SECONDS, TestStep } from '../roam.service'
+import { RoamService, MIN_INTERVAL_SECONDS, TestStep, BACKOFF_MINUTES } from '../roam.service'
+import { StorageSettings, storageChanged } from '../storage-settings'
 import { SYNC_CATEGORIES } from '../categories'
 import { AwsProfile, listProfiles } from '../aws-profiles'
 import { STORAGE_PROVIDERS } from '../providers'
@@ -71,7 +73,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
       <h5>Storage Provider</h5>
       <div class="form-group row">
         <div class="col-6">
-          <select class="form-control" [(ngModel)]="config.store.configRoam.adapter" (ngModelChange)="onProviderChange()">
+          <select class="form-control" [(ngModel)]="draft.adapter">
             <option *ngFor="let p of providers" [value]="p.id" [disabled]="p.comingSoon">{{ p.label }}{{ p.comingSoon ? ' — coming soon' : '' }}</option>
           </select>
         </div>
@@ -81,59 +83,59 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
       <div class="form-group row" *ngIf="isCompatible()">
         <div class="col-6">
           <label>Endpoint</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.endpoint" placeholder="https://<account-id>.r2.cloudflarestorage.com" (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="draft.s3.endpoint" placeholder="https://<account-id>.r2.cloudflarestorage.com">
         </div>
         <div class="col-6">
           <label>Region <small class="text-muted">(optional)</small></label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region" placeholder="us-east-1" (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="draft.s3.region" placeholder="us-east-1">
         </div>
       </div>
       <div class="form-group row" *ngIf="!isCompatible()">
         <div class="col-6">
           <label>Region</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.region" [placeholder]="regionPlaceholder()" (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="draft.s3.region" [placeholder]="regionPlaceholder()">
         </div>
       </div>
       <div class="form-group row">
         <div class="col-6">
           <label>Bucket</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.bucket" placeholder="my-tabby-config" (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="draft.s3.bucket" placeholder="my-tabby-config">
         </div>
         <div class="col-6">
           <label>Prefix</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.prefix" placeholder="tabby-config-roam/" (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="draft.s3.prefix" placeholder="tabby-config-roam/">
         </div>
       </div>
 
       <ng-container *ngIf="!isCompatible()">
         <label class="mt-2">Credentials</label>
         <div class="form-group d-flex align-items-center" style="gap: 1rem;">
-          <label class="mb-0"><input type="radio" name="roam-auth" value="keys" [(ngModel)]="config.store.configRoam.s3.auth" (ngModelChange)="autoSave()"> Access keys</label>
-          <label class="mb-0"><input type="radio" name="roam-auth" value="profile" [(ngModel)]="config.store.configRoam.s3.auth" (ngModelChange)="onAuthChange()"> AWS profile</label>
+          <label class="mb-0"><input type="radio" name="roam-auth" value="keys" [(ngModel)]="draft.s3.auth"> Access keys</label>
+          <label class="mb-0"><input type="radio" name="roam-auth" value="profile" [(ngModel)]="draft.s3.auth" (ngModelChange)="onAuthChange()"> AWS profile</label>
         </div>
       </ng-container>
-      <div class="form-group row" *ngIf="isCompatible() || config.store.configRoam.s3.auth !== 'profile'">
+      <div class="form-group row" *ngIf="isCompatible() || draft.s3.auth !== 'profile'">
         <div class="col-6">
           <label>Access Key ID</label>
-          <input type="text" class="form-control" [(ngModel)]="config.store.configRoam.s3.accessKeyId" (ngModelChange)="autoSave()">
+          <input type="text" class="form-control" [(ngModel)]="draft.s3.accessKeyId">
         </div>
         <div class="col-6">
           <label>Secret Access Key</label>
           <div class="input-with-icon">
             <input [type]="showSecretKey ? 'text' : 'password'" class="form-control"
-                   [(ngModel)]="config.store.configRoam.s3.secretAccessKey" (ngModelChange)="autoSave()">
+                   [(ngModel)]="draft.s3.secretAccessKey">
             <button type="button" class="icon-btn" (click)="showSecretKey = !showSecretKey" [title]="showSecretKey ? 'Hide' : 'Show'">
               <i class="fas fa-fw" [class.fa-eye]="!showSecretKey" [class.fa-eye-slash]="showSecretKey"></i>
             </button>
           </div>
         </div>
       </div>
-      <div *ngIf="!isCompatible() && config.store.configRoam.s3.auth === 'profile'">
+      <div *ngIf="!isCompatible() && draft.s3.auth === 'profile'">
         <div class="form-group row">
           <div class="col-6">
             <label>Profile</label>
             <div class="beside-icon">
-              <select class="form-control" [(ngModel)]="config.store.configRoam.s3.profile" (ngModelChange)="autoSave()">
+              <select class="form-control" [(ngModel)]="draft.s3.profile">
                 <option value="" disabled>{{ profiles.length ? 'Choose a profile' : 'No profiles in ~/.aws' }}</option>
                 <option *ngFor="let p of profileOptions()" [value]="p.name">{{ p.name }} — {{ p.kind }}</option>
               </select>
@@ -144,8 +146,12 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         <small class="text-muted d-block mb-2">From ~/.aws/config and ~/.aws/credentials. Works with SSO (run <code>aws sso login</code> first), credential_process such as IAM Roles Anywhere, assume-role and access keys.</small>
       </div>
       <small *ngIf="isCompatible()" class="text-muted d-block mb-2">Safe concurrent edits need a store with conditional writes (If-Match), such as MinIO or Cloudflare R2; without them, simultaneous edits on two devices fall back to last-writer-wins.</small>
-      <div class="form-group">
-        <button class="btn btn-info" (click)="doTest()" [disabled]="testing">{{ testing ? 'Testing...' : 'Test Connection' }}</button>
+      <div class="form-group d-flex align-items-center flex-wrap" style="gap: 0.5rem;">
+        <button class="btn btn-info text-nowrap" (click)="doTest()" [disabled]="testing">{{ testing ? 'Testing...' : 'Test Connection' }}</button>
+        <button class="btn btn-primary text-nowrap" (click)="doApplyStorage()" [disabled]="!storageDirty() || applying">{{ applying ? 'Applying...' : 'Apply' }}</button>
+        <button class="btn btn-secondary text-nowrap" (click)="discardStorage()" [disabled]="!storageDirty() || applying">Discard</button>
+        <small *ngIf="storageDirty()" class="text-warning">Not applied yet: roaming still uses the previous settings.</small>
+        <small *ngIf="storageResult" [class.text-success]="storageResult.success" [class.text-danger]="!storageResult.success">{{ storageResult.message }}</small>
       </div>
       <div *ngIf="testSteps.length" class="form-group ps-2" style="border-left: 2px solid rgba(127,127,127,0.35);">
         <div *ngFor="let step of testSteps" class="d-flex" style="gap: 0.5rem;">
@@ -283,7 +289,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
     .beside-icon .icon-btn { position: absolute; top: 50%; left: 100%; margin-left: 0.5rem; transform: translateY(-50%); }
   `],
 })
-export class SyncSettingsComponent {
+export class SyncSettingsComponent implements OnDestroy {
   activeTab = 'general'
   version = PLUGIN_VERSION
   categories = SYNC_CATEGORIES
@@ -307,11 +313,54 @@ export class SyncSettingsComponent {
   providers = STORAGE_PROVIDERS
   private savedTimer: any = null
 
+  /** Storage settings being edited; they reach the config only on Apply. */
+  draft: StorageSettings
+  applying = false
+  storageResult: Result = null
+  private draftBase: string
+  private configSub: Subscription
+
   constructor(
     public config: ConfigService,
     public roam: RoamService,
   ) {
     this.loadProfiles()
+    this.draft = this.roam.storageSettings()
+    this.draftBase = JSON.stringify(this.draft)
+    // Settings applied elsewhere (another window, Import) replace a draft the user has not touched.
+    this.configSub = this.config.changed$.subscribe(() => {
+      if (JSON.stringify(this.draft) === this.draftBase) this.discardStorage()
+    })
+  }
+
+  ngOnDestroy(): void {
+    this.configSub.unsubscribe()
+  }
+
+  storageDirty(): boolean {
+    return storageChanged(this.draft, this.roam.storageSettings())
+  }
+
+  async doApplyStorage(): Promise<void> {
+    this.applying = true
+    this.storageResult = null
+    try {
+      await this.roam.applyStorage(this.draft)
+      this.draft = this.roam.storageSettings()
+      this.draftBase = JSON.stringify(this.draft)
+      this.storageResult = { success: true, message: this.config.store.configRoam.enabled ? 'Applied; roaming continues with the new settings.' : 'Applied.' }
+    } catch (e: any) {
+      this.storageResult = { success: false, message: e.message || 'Failed to apply' }
+    } finally {
+      this.applying = false
+    }
+  }
+
+  discardStorage(): void {
+    this.draft = this.roam.storageSettings()
+    this.draftBase = JSON.stringify(this.draft)
+    this.testSteps = []
+    this.storageResult = null
   }
 
   loadProfiles(): void {
@@ -320,14 +369,14 @@ export class SyncSettingsComponent {
 
   /** Found profiles, plus the saved one if it is missing on this device (e.g. after an import). */
   profileOptions(): AwsProfile[] {
-    const saved = this.config.store.configRoam.s3.profile
+    const saved = this.draft.s3.profile
     return saved && !this.profiles.some(p => p.name === saved)
       ? [...this.profiles, { name: saved, kind: 'not found on this device' }]
       : this.profiles
   }
 
   regionPlaceholder(): string {
-    const s3 = this.config.store.configRoam.s3
+    const s3 = this.draft.s3
     const fromProfile = s3.auth === 'profile' ? this.profiles.find(p => p.name === s3.profile)?.region : undefined
     return fromProfile ? `${fromProfile} (from profile)` : 'us-east-1'
   }
@@ -337,29 +386,21 @@ export class SyncSettingsComponent {
   }
 
   isS3Provider(): boolean {
-    return ['s3', 's3-compatible'].includes(this.config.store.configRoam.adapter)
+    return ['s3', 's3-compatible'].includes(this.draft.adapter)
   }
 
   isCompatible(): boolean {
-    return this.config.store.configRoam.adapter === 's3-compatible'
-  }
-
-  /** Amazon S3 never uses an endpoint; leaving one behind would move these settings back to S3-compatible on the next start. */
-  onProviderChange(): void {
-    if (this.config.store.configRoam.adapter === 's3') this.config.store.configRoam.s3.endpoint = ''
-    this.autoSave()
+    return this.draft.adapter === 's3-compatible'
   }
 
   onAuthChange(): void {
     this.loadProfiles()
-    this.autoSave()
   }
 
   statusView(): { color: string; title: string; detail: string } {
     const e = this.roam.view
     if (!this.roam.isConfigured()) return { color: '#6b7080', title: 'Not set up', detail: 'Fill in the storage settings below, then enable roaming.' }
     if (!this.config.store.configRoam.enabled) return { color: '#6b7080', title: 'Roaming is off', detail: 'This device uses its local config only.' }
-    if (e.paused) return { color: '#e5a34b', title: 'Paused', detail: 'Storage settings changed. Click Sync Now to roam with the new settings.' }
     if (!e.running) return { color: '#4ba3ff', title: 'Starting…', detail: '' }
     switch (e.status) {
       case 'synced': {
@@ -368,13 +409,13 @@ export class SyncSettingsComponent {
         return { color: '#3fb950', title: 'In sync', detail: `Last checked ${checked}${change}` }
       }
       case 'offline':
-        return { color: '#e06c70', title: e.pending ? `Offline · ${e.pending} change(s) waiting` : 'Offline', detail: `${e.message} · retrying every ${this.roam.intervalSeconds()} s` }
+        return { color: '#e06c70', title: e.pending ? `Offline · ${e.pending} change(s) waiting` : 'Offline', detail: `${e.message} · ${this.retryText()}` }
       case 'locked':
         return { color: '#e5a34b', title: 'Passphrase needed', detail: e.message }
       case 'waiting':
         return { color: '#e5a34b', title: 'Waiting for the vault', detail: e.message }
       case 'error':
-        return { color: '#e06c70', title: 'Sync error', detail: e.message }
+        return { color: '#e06c70', title: 'Sync error', detail: `${e.message} · ${this.retryText()}` }
       default:
         return { color: '#4ba3ff', title: 'Syncing…', detail: '' }
     }
@@ -386,10 +427,14 @@ export class SyncSettingsComponent {
     return isNaN(d.getTime()) ? time : d.toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
   }
 
+  /** Failing checks back off to every few minutes until one succeeds; Sync Now always tries at once. */
+  private retryText(): string {
+    return this.roam.view.backoff ? `retrying every ${BACKOFF_MINUTES} min` : `retrying every ${this.roam.intervalSeconds()} s`
+  }
+
   canSyncNow(): boolean {
     const e = this.roam.view
-    if (!this.config.store.configRoam.enabled) return false
-    return e.paused || (e.running && !['syncing', 'idle', 'locked', 'waiting'].includes(e.status))
+    return !!this.config.store.configRoam.enabled && e.running && !['syncing', 'idle', 'locked', 'waiting'].includes(e.status)
   }
 
   doSyncNow(): void {
@@ -425,7 +470,7 @@ export class SyncSettingsComponent {
   async doTest(): Promise<void> {
     this.testing = true
     this.testSteps = []
-    this.testSteps = await this.roam.testConnection()
+    this.testSteps = await this.roam.testConnection(this.draft)
     this.testing = false
   }
 

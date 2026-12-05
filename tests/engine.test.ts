@@ -317,6 +317,30 @@ describe('RoamEngine', () => {
     expect(store.puts).toBe(puts)
   })
 
+  it('backs off after three failed checks in a row and recovers on success', async () => {
+    const { store, a } = await converged()
+    const get = store.get.bind(store)
+    store.get = async () => { throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }) }
+    for (let i = 0; i < 3; i++) await a.sync()
+    expect(a.engine.status).toBe('offline')
+    expect(a.engine.backingOff()).toBe(true)
+    expect(a.engine.backingOff(Date.now() + 5 * 60_000)).toBe(false)
+    store.get = get
+    await a.sync()
+    expect(a.engine.status).toBe('synced')
+    expect(a.engine.backingOff()).toBe(false)
+  })
+
+  it('does not count waiting for a passphrase as a failure', async () => {
+    const { store, a, b } = setup()
+    a.passphrase = 'correct horse'
+    await a.sync()
+    for (let i = 0; i < 3; i++) await b.sync()
+    expect(b.engine.status).toBe('locked')
+    expect(b.engine.backingOff()).toBe(false)
+    expect(store.puts).toBe(1)
+  })
+
   it('re-seeds an emptied cloud instead of deleting local settings', async () => {
     const { store, a, b } = await converged()
     await a.engine.clearCloud()

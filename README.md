@@ -71,7 +71,7 @@ npm run build
 ### First device
 
 1. Open Tabby → Settings → **Config Roam**
-2. Choose the **Storage Provider**, fill in its settings (Bucket, Prefix, Region, credentials; Endpoint for S3-compatible) — they save as you type; **Test Connection** checks access
+2. Choose the **Storage Provider** and fill in its settings (Bucket, Prefix, Region, credentials; Endpoint for S3-compatible). **Test Connection** checks them; **Apply** puts them to use — until then roaming keeps the previous settings, and **Discard** drops the edits
 3. Optionally set a passphrase under **Encryption** → **Save Passphrase**, so the cloud copy is encrypted from the first upload
 4. Tick **Enable Roaming** — this device's config is uploaded as the cloud config
 
