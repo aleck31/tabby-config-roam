@@ -652,6 +652,21 @@ describe('RoamEngine', () => {
     expect(b.config.profiles[0].type).toBe('ssh')
   })
 
+  it('sends profiles as Tabby stored them, since WinSCP reads a jump host\'s user from the stored profile', async () => {
+    const store = new MemoryStore()
+    // "Save as profile" stores every option (tabby-terminal tabContextMenu.ts); SSHService.getWinSCPURI reads them without defaults.
+    const sshDefaults = () => ({ id: '', type: '', name: '', group: '', icon: '', options: { host: '', port: 22, user: 'root', privateKeys: [], jumpHost: null } })
+    const bastion = { id: 'ssh:custom:bastion:1', type: 'ssh', name: 'bastion', group: '', icon: '', options: { host: 'bastion.example.com', port: 22, user: 'root', privateKeys: [], jumpHost: null } }
+    const a = new Device('A', store, { profiles: [clone(bastion)] })
+    const b = new Device('B', store, {}, 'win32')
+    a.profileDefaults = sshDefaults; b.profileDefaults = sshDefaults
+    await a.sync(); await b.sync()
+    expect(b.config.profiles[0]).toEqual(bastion)
+    const puts = store.puts
+    await a.sync(); await b.sync()
+    expect(store.puts).toBe(puts)
+  })
+
   it('leaves an unchanged cloud profile as the cloud has it, even where this device reads a value as its default', async () => {
     const store = new MemoryStore()
     const ssh = (port: number) => () => ({ id: '', type: '', name: '', group: '', icon: '', options: { port } })

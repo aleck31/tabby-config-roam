@@ -248,7 +248,16 @@ function stable(v: unknown): string {
   return JSON.stringify(v) ?? 'null'
 }
 
+/** Hashes of values that are stored as they are but compared in another form. */
+const hashForms = new WeakMap<object, string>()
+
+/** `value` stays as it is when stored or sent, but compares (hashes) as `form`. */
+export function compareAs(value: object, form: unknown): void {
+  hashForms.set(value, hashValue(form))
+}
+
 export function hashValue(v: unknown): string {
+  if (v && typeof v === 'object' && hashForms.has(v)) return hashForms.get(v)!
   return createHash('sha256').update(stable(v)).digest('hex').slice(0, 32)
 }
 

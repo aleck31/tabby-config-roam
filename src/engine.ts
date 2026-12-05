@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto'
 import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
 import { roamedFields } from './categories'
-import { explode, withEffective, stripDefaults, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
+import { explode, withEffective, stripDefaults, compareAs, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
 export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'waiting' | 'unencrypted' | 'error'
@@ -283,7 +283,7 @@ export class RoamEngine {
       const localConfig = this.host.readLocal()
       const defaults = this.host.defaults()
       const osDependent = this.host.osDependentKeys()
-      const local = explode(withEffective(this.cleanProfiles(localConfig), defaults, agreedKeys(osDependent, this.state.load()?.base)), fields, defaults, osDependent)
+      const local = this.compareProfiles(explode(withEffective(localConfig, defaults, agreedKeys(osDependent, this.state.load()?.base)), fields, defaults, osDependent))
       const [platform, shared] = splitPlatform(local)
       const data: Record<string, any> = {}
       applyKeys(data, shared, fields, localConfig)
@@ -383,7 +383,7 @@ export class RoamEngine {
     const osDependent = this.host.osDependentKeys()
     const saved = this.state.load()
     let agreed = agreedKeys(osDependent, saved?.base)
-    const explodeLocal = (c: Record<string, any>): KeyMap => explode(withEffective(this.cleanProfiles(c), defaults, agreed), fields, defaults, osDependent)
+    const explodeLocal = (c: Record<string, any>): KeyMap => this.compareProfiles(explode(withEffective(c, defaults, agreed), fields, defaults, osDependent))
     const localConfig = this.host.readLocal()
     let local: KeyMap = explodeLocal(localConfig)
     let localHashes = hashAll(local)
@@ -431,8 +431,8 @@ export class RoamEngine {
     const remoteData = remote?.data ?? {}
     const remoteSlot: Record<string, any> | undefined = remoteData[slot]
     const localPlatform = splitPlatform(local)[0]
-    const remoteShared = splitPlatform(explode(this.cleanProfiles(remoteData), fields, defaults, osDependent))[1]
-    const remotePlatform = remoteSlot ? splitPlatform(explode(this.cleanProfiles(remoteSlot), fields, defaults, osDependent))[0] : localPlatform
+    const remoteShared = splitPlatform(this.compareProfiles(explode(remoteData, fields, defaults, osDependent)))[1]
+    const remotePlatform = remoteSlot ? splitPlatform(this.compareProfiles(explode(remoteSlot, fields, defaults, osDependent)))[0] : localPlatform
     const remoteKeys = new Map([...remoteShared, ...remotePlatform])
     const remoteHashes = hashAll(remoteKeys)
     const { merged, conflicts } = merge3(base, local, remoteKeys)
@@ -506,11 +506,16 @@ export class RoamEngine {
     return false
   }
 
-  /** Tabby writes defaults into stored profiles when it reads them (connecting, the profile selector); those are not edits. */
-  private cleanProfiles(config: Record<string, any>): Record<string, any> {
-    if (!Array.isArray(config.profiles)) return config
-    // `type` stays: saved SSH defaults carry `type: ssh`, and Tabby finds a profile's provider by its raw `type` (its editor re-adds it after cleanup).
-    return { ...config, profiles: config.profiles.map(p => stripDefaults(p, { ...this.host.profileDefaults(p), type: undefined })) }
+  /**
+   * Tabby writes defaults into stored profiles when it reads them (connecting, the profile selector); those are not edits.
+   * Profiles compare as Tabby's own cleanup would store them but are stored and sent as Tabby stored them, since some
+   * Tabby code reads stored profiles without defaults (the provider by `type`, WinSCP's jump host user).
+   */
+  private compareProfiles(keys: KeyMap): KeyMap {
+    for (const [k, v] of keys) {
+      if (k.startsWith('profiles#') && v && typeof v === 'object') compareAs(v, stripDefaults(v, { ...this.host.profileDefaults(v as Record<string, any>), type: undefined }))
+    }
+    return keys
   }
 
   /** Tabby may mix up items that share an id; say so once so the user can re-create one. */
