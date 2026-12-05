@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto'
 import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
 import { roamedFields } from './categories'
-import { explode, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
+import { explode, withEffective, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
 export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'waiting' | 'unencrypted' | 'error'
@@ -48,10 +48,20 @@ export interface EngineHost {
   storePassphrase(passphrase: string): void
   /** Tabby's defaults on this platform; values equal to them count as not set. */
   defaults(): Record<string, any>
+  /** Keys whose Tabby default differs by OS; they roam with the value in effect instead of counting as not set. */
+  osDependentKeys(): ReadonlySet<string>
   /** False while Tabby cannot save its config without prompting, e.g. an encrypted config with the vault locked. */
   localWritable(): boolean
   log(message: string, level?: 'info' | 'success' | 'error'): void
   notify(message: string): void
+}
+
+/**
+ * OS-dependent keys this device already agreed on with the cloud. Only these fall back to Tabby's local default
+ * when left out: an untouched one is no opinion, and filling it in would overwrite another device's choice.
+ */
+function agreedKeys(osDependent: ReadonlySet<string>, base: HashMap | undefined): Set<string> {
+  return new Set([...osDependent].filter(k => base?.[k] !== undefined))
 }
 
 /** Checks that failed this many times in a row are retried only every BACKOFF_MS. */
@@ -229,7 +239,9 @@ export class RoamEngine {
       const res = await this.store.get()
       const fields = roamedFields(this.host.categories())
       const localConfig = this.host.readLocal()
-      const local = explode(localConfig, fields, this.host.defaults())
+      const defaults = this.host.defaults()
+      const osDependent = this.host.osDependentKeys()
+      const local = explode(withEffective(localConfig, defaults, agreedKeys(osDependent, this.state.load()?.base)), fields, defaults, osDependent)
       const [platform, shared] = splitPlatform(local)
       const data: Record<string, any> = {}
       applyKeys(data, shared, fields, localConfig)
@@ -301,11 +313,14 @@ export class RoamEngine {
     if (!this.host.localWritable()) throw new WaitingError('Tabby\'s vault is locked, and your config file is encrypted with it. Roaming resumes once you unlock the vault.')
     let fields = roamedFields(this.host.categories())
     const defaults = this.host.defaults()
+    const osDependent = this.host.osDependentKeys()
+    const saved = this.state.load()
+    let agreed = agreedKeys(osDependent, saved?.base)
+    const explodeLocal = (c: Record<string, any>): KeyMap => explode(withEffective(c, defaults, agreed), fields, defaults, osDependent)
     const localConfig = this.host.readLocal()
-    let local: KeyMap = explode(localConfig, fields, defaults)
+    let local: KeyMap = explodeLocal(localConfig)
     let localHashes = hashAll(local)
     this.warnSharedIds(localConfig, fields)
-    const saved = this.state.load()
     this.pending = diffCount(localHashes, onlyFields(saved?.base ?? {}, fields))
 
     const cached = this.remote && saved && this.remote.etag && this.remote.etag === saved.etag ? this.remote : null
@@ -323,6 +338,11 @@ export class RoamEngine {
     const base = sameDoc ? saved!.base : null
     const keep = sameDoc ? exceptFields(saved!.base, fields) : {}
     const docId = remote ? remote.id : randomBytes(8).toString('hex')
+    if (!sameDoc && agreed.size) {
+      agreed = new Set()
+      local = explodeLocal(localConfig)
+      localHashes = hashAll(local)
+    }
     const save = (etag: string, hashes: HashMap, encrypted: boolean): void => this.state.save({ etag, base: { ...keep, ...hashes }, encrypted, docId })
 
     // The vault is one encrypted blob: replacing a vault this device never shared would lose its secrets.
@@ -332,7 +352,7 @@ export class RoamEngine {
     this.vaultHeld = held
     if (held) {
       fields = fields.filter(f => f !== 'vault')
-      local = explode(localConfig, fields, defaults)
+      local = explodeLocal(localConfig)
       localHashes = hashAll(local)
     }
 
@@ -342,8 +362,8 @@ export class RoamEngine {
     const remoteSlot: Record<string, any> | undefined = remoteData[slot]
     const localPlatform = splitPlatform(local)[0]
     const remoteKeys = new Map([
-      ...splitPlatform(explode(remoteData, fields, defaults))[1],
-      ...remoteSlot ? splitPlatform(explode(remoteSlot, fields, defaults))[0] : localPlatform,
+      ...splitPlatform(explode(remoteData, fields, defaults, osDependent))[1],
+      ...remoteSlot ? splitPlatform(explode(remoteSlot, fields, defaults, osDependent))[0] : localPlatform,
     ])
     const remoteHashes = hashAll(remoteKeys)
     const { merged, conflicts } = merge3(base, local, remoteKeys)
@@ -358,7 +378,7 @@ export class RoamEngine {
     if (toLocal && remote) {
       // Edits made while the cloud was being read would be overwritten: merge again with them.
       const fresh = this.host.readLocal()
-      if (diffCount(hashAll(explode(fresh, fields, defaults)), localHashes)) return true
+      if (diffCount(hashAll(explodeLocal(fresh)), localHashes)) return true
       const next = { ...fresh }
       applyKeys(next, merged, fields, remoteData, remoteSlot ?? {}, fresh)
       await this.host.writeLocal(next)

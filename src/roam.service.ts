@@ -1,5 +1,5 @@
-import { Injectable, NgZone } from '@angular/core'
-import { ConfigService, NotificationsService, VaultService } from 'tabby-core'
+import { Inject, Injectable, NgZone } from '@angular/core'
+import { ConfigProvider, ConfigService, NotificationsService, VaultService } from 'tabby-core'
 import { debounceTime } from 'rxjs/operators'
 import * as os from 'os'
 import { randomBytes } from 'crypto'
@@ -8,6 +8,7 @@ import { S3Adapter } from './adapters/s3.adapter'
 import { listProfiles } from './aws-profiles'
 import { SYNC_CATEGORIES } from './categories'
 import { RoamEngine, RoamStatus, CloudInfo, describeCloudDocument, BACKOFF_AFTER, BACKOFF_MS } from './engine'
+import { osDependentKeys } from './keyspace'
 import { LocalStorageState } from './state'
 import { S3_FIELDS, StorageSettings } from './storage-settings'
 import { LeaderLease, WindowBus, WindowRequest, BEAT_MS, VIEW_KEY } from './windows'
@@ -89,6 +90,7 @@ export class RoamService {
     private notifications: NotificationsService,
     private vault: VaultService,
     zone: NgZone,
+    @Inject(ConfigProvider) private configProviders: ConfigProvider[],
   ) {
     const newId = (): string => randomBytes(6).toString('hex')
     this.bus = new WindowBus(localStorage, newId)
@@ -241,6 +243,7 @@ export class RoamService {
     this.storageFingerprint = this.storageFingerprintOf()
     this.runningInterval = this.intervalSeconds()
     const scope = [this.roam.adapter === 's3-compatible' ? s3.endpoint : 'aws', s3.bucket, s3.prefix].join('|')
+    const osDependent = osDependentKeys(this.configProviders.map(p => p.platformDefaults))
     this.engine = new RoamEngine(this.createStore(), new LocalStorageState(scope), {
       deviceName: () => this.deviceName(),
       platform: process.platform,
@@ -254,6 +257,7 @@ export class RoamService {
         this.config.save()
       },
       defaults: () => this.config.getDefaults(),
+      osDependentKeys: () => osDependent,
       localWritable: () => !this.configEncrypted() || this.vault.isOpen(),
       log: (m, l) => this.log(m, l),
       notify: m => this.notifications.info(m),

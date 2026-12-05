@@ -55,21 +55,60 @@ export function sharedIds(list: unknown): string[][] {
   return [...byId.values()].filter(names => names.length > 1)
 }
 
+/** Tabby's `Platform` values for the desktop app; `Web` defaults never apply to a device that roams. */
+const DESKTOP_PLATFORMS = ['macOS', 'Windows', 'Linux']
+
+/**
+ * Shared keys whose Tabby default differs between OSes, from each ConfigProvider's `platformDefaults`. Leaving one
+ * out would read as a different value on each OS, so these always roam with the value in effect.
+ */
+export function osDependentKeys(platformDefaults: Record<string, any>[]): Set<string> {
+  const keys = new Set<string>()
+  for (const byPlatform of platformDefaults) {
+    for (const [platform, defaults] of Object.entries(byPlatform ?? {})) {
+      if (!DESKTOP_PLATFORMS.includes(platform)) continue
+      for (const [f, v] of Object.entries(defaults ?? {})) {
+        const subs = !ATOMIC_FIELDS.includes(f) && isPlainObject(v) ? Object.keys(v).map(k => `${f}.${k}`) : [f]
+        for (const key of subs) if (!isPlatformKey(key, undefined)) keys.add(key)
+      }
+    }
+  }
+  return keys
+}
+
+/** This device's own config with each `keep` key it leaves out filled in from Tabby's default here. */
+export function withEffective(config: Record<string, any>, defaults: Record<string, any>, keep: ReadonlySet<string>): Record<string, any> {
+  const out = { ...config }
+  for (const key of keep) {
+    const dot = key.indexOf('.')
+    if (dot < 0) {
+      if (out[key] === undefined && defaults[key] !== undefined) out[key] = defaults[key]
+      continue
+    }
+    const [f, k] = [key.slice(0, dot), key.slice(dot + 1)]
+    const d = defaults[f]?.[k]
+    if (d === undefined || (out[f] !== undefined && !isPlainObject(out[f])) || out[f]?.[k] !== undefined) continue
+    out[f] = { ...out[f], [k]: d }
+  }
+  return out
+}
+
 /**
  * Values equal to Tabby's defaults are left out: Tabby itself deletes them from the config and writes them back
- * whenever they are read, so their presence says nothing about what the user chose.
+ * whenever they are read, so their presence says nothing about what the user chose. `keep` keys are never left out.
  */
-export function explode(config: Record<string, any>, fields: string[], defaults: Record<string, any> = {}): KeyMap {
+export function explode(config: Record<string, any>, fields: string[], defaults: Record<string, any> = {}, keep: ReadonlySet<string> = new Set()): KeyMap {
   const out: KeyMap = new Map()
   const isDefault = (v: unknown, d: unknown): boolean => d !== undefined && hashValue(v) === hashValue(d)
+  const keepsUnder = (f: string): boolean => [...keep].some(k => k === f || k.startsWith(`${f}.`))
   for (const f of fields) {
     const v = config[f]
-    if (v === undefined || isEmptyContainer(v) || isDefault(v, defaults[f])) continue
+    if (v === undefined || isEmptyContainer(v) || (!keepsUnder(f) && isDefault(v, defaults[f]))) continue
     if (!ATOMIC_FIELDS.includes(f) && isIdArray(v)) {
       itemKeys(v).forEach((key, i) => out.set(`${f}#${key}`, v[i]))
     } else if (!ATOMIC_FIELDS.includes(f) && isPlainObject(v) && Object.keys(v).length) {
       for (const [k, sub] of Object.entries(v)) {
-        if (sub !== undefined && !isDefault(sub, defaults[f]?.[k])) out.set(`${f}.${k}`, sub)
+        if (sub !== undefined && (keep.has(`${f}.${k}`) || !isDefault(sub, defaults[f]?.[k]))) out.set(`${f}.${k}`, sub)
       }
     } else {
       out.set(f, v)

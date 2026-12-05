@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Changing a terminal setting on one OS no longer resets right click, paste on middle-click or copy on select on another OS (for example, turning on middle-click paste on Windows switched the Mac's right click back to the context menu); these settings now roam their actual value; update every device, since a device on an older version can still reset them
 - Installing the plugin no longer pulls a second copy of Angular, tabby-core and their dependencies (about 100 packages) into Tabby's plugin folder; the next install through Tabby removes the ones already there
 
 ## v0.5.2 — 2026-12-05

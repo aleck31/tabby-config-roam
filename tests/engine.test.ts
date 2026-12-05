@@ -63,13 +63,14 @@ class Device {
   categories: Record<string, boolean> = { profiles: true, vault: true, appearance: true, ssh: true, app: true }
   writes = 0
   defaults: Record<string, any> = {}
+  osDependent: Set<string> = new Set()
   logs: string[] = []
   writable = true
   /** Mimics Tabby rewriting the config after a save, e.g. re-creating `profiles: []`. */
   afterWrite: (c: Record<string, any>) => void = () => undefined
   engine: RoamEngine
 
-  constructor(name: string, store: MemoryStore, public config: Record<string, any>, platform = 'darwin') {
+  constructor(name: string, store: MemoryStore, public config: Record<string, any>, public platform = 'darwin') {
     this.engine = new RoamEngine(store, { load: () => this.state, save: s => { this.state = s } }, {
       deviceName: () => name,
       platform,
@@ -83,6 +84,7 @@ class Device {
       passphrase: () => this.passphrase,
       storePassphrase: p => { this.passphrase = p },
       defaults: () => this.defaults,
+      osDependentKeys: () => this.osDependent,
       localWritable: () => this.writable,
       log: m => { this.logs.push(m) },
       notify: () => undefined,
@@ -444,5 +446,70 @@ describe('RoamEngine', () => {
     expect(b.engine.status).toBe('locked')
     await b.engine.unlock('second pass')
     expect(b.engine.status).toBe('synced')
+  })
+
+  describe('settings whose Tabby default differs by OS', () => {
+    // Tabby's real defaults (tabby-terminal, tabby-core configDefaults.windows.yaml).
+    const DEF: Record<string, any> = {
+      darwin: { terminal: { rightClick: 'menu', pasteOnMiddleClick: true, copyOnSelect: false, identification: null } },
+      win32: { terminal: { rightClick: 'clipboard', pasteOnMiddleClick: false, copyOnSelect: true, identification: 'wt' } },
+    }
+    const KEEP = new Set(['terminal.rightClick', 'terminal.pasteOnMiddleClick', 'terminal.copyOnSelect', 'terminal.identification'])
+    const dev = (name: string, store: MemoryStore, platform: 'darwin' | 'win32', terminal: Record<string, any> = {}) => {
+      const d = new Device(name, store, { terminal: { fontSize: 14, ...terminal } }, platform)
+      d.defaults = DEF[platform]
+      d.osDependent = KEEP
+      return d
+    }
+    // A settings-UI edit: Tabby deletes the key when the value equals this OS's default.
+    const ui = (d: Device, k: string, v: unknown) => {
+      d.config.terminal = { ...d.config.terminal, [k]: v }
+      if (DEF[d.platform].terminal[k] === v) delete d.config.terminal[k]
+    }
+    const eff = (d: Device, k: string) => d.config.terminal?.[k] !== undefined ? d.config.terminal[k] : DEF[d.platform].terminal[k]
+    const rounds = async (...ds: Device[]) => { for (let i = 0; i < 3; i++) for (const d of ds) await d.sync() }
+
+    it('keeps each OS\'s choice when the other OS edits a neighbouring setting', async () => {
+      const store = new MemoryStore()
+      const mac = dev('mac', store, 'darwin')
+      const win = dev('win', store, 'win32')
+      await rounds(mac, win)
+      ui(mac, 'rightClick', 'clipboard')
+      await rounds(mac, win)
+      ui(win, 'pasteOnMiddleClick', true)
+      await rounds(win, mac)
+      ui(mac, 'fontSize', 16)
+      await rounds(mac, win)
+      expect([eff(mac, 'rightClick'), eff(win, 'rightClick')]).toEqual(['clipboard', 'clipboard'])
+      expect([eff(mac, 'pasteOnMiddleClick'), eff(win, 'pasteOnMiddleClick')]).toEqual([true, true])
+      const puts = store.puts
+      await rounds(mac, win)
+      expect(store.puts).toBe(puts)
+    })
+
+    it('roams a change across OSes, including a reset to this OS\'s own default', async () => {
+      const store = new MemoryStore()
+      const mac = dev('mac', store, 'darwin')
+      const win = dev('win', store, 'win32')
+      await rounds(mac, win)
+      ui(win, 'rightClick', 'paste')
+      await rounds(win, mac)
+      expect(eff(mac, 'rightClick')).toBe('paste')
+      ui(win, 'rightClick', 'clipboard')
+      await rounds(win, mac)
+      expect(eff(mac, 'rightClick')).toBe('clipboard')
+    })
+
+    it('leaves untouched settings at each OS\'s default, and a joining device keeps its explicit choice', async () => {
+      const store = new MemoryStore()
+      const win = dev('win', store, 'win32')
+      await win.sync()
+      const mac = dev('mac', store, 'darwin', { rightClick: 'paste' })
+      await rounds(mac, win)
+      expect(eff(mac, 'rightClick')).toBe('paste')
+      expect(eff(win, 'rightClick')).toBe('paste')
+      expect([eff(win, 'copyOnSelect'), eff(win, 'identification')]).toEqual([true, 'wt'])
+      expect([eff(mac, 'copyOnSelect'), eff(mac, 'identification')]).toEqual([false, null])
+    })
   })
 })

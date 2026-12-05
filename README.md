@@ -29,6 +29,8 @@ A category turned off on a device stays local there: it is neither taken from no
 
 Hotkeys, terminal font, default profile and local shell profiles are kept **per operating system**: they roam between your Macs, between your Windows machines and between your Linux machines, but a Mac's ⌘ shortcuts or `/bin/zsh` profile never reach Windows.
 
+Settings whose Tabby default differs by operating system — right click, paste on middle-click, copy on select — roam like any other setting, so a choice made on Windows also applies on your Mac.
+
 **SSH keys:** with Vault roaming, add private keys with **Add a private key → Vault**. The key is stored inside Tabby's encrypted vault and roams with the Vault category, so one entry works on every device — unlike key file paths, which differ per machine. Without the vault, list each machine's key file in the profile: Tabby skips paths that do not exist on the current machine (printing a "Could not load private key" warning for each) and uses the one that does.
 
 ## Cloud File Structure
