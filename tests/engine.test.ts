@@ -62,6 +62,7 @@ class Device {
   passphrase = ''
   categories: Record<string, boolean> = { profiles: true, vault: true, appearance: true, ssh: true, app: true }
   writes = 0
+  logs: string[] = []
   writable = true
   /** Mimics Tabby rewriting the config after a save, e.g. re-creating `profiles: []`. */
   afterWrite: (c: Record<string, any>) => void = () => undefined
@@ -81,7 +82,7 @@ class Device {
       passphrase: () => this.passphrase,
       storePassphrase: p => { this.passphrase = p },
       localWritable: () => this.writable,
-      log: () => undefined,
+      log: m => { this.logs.push(m) },
       notify: () => undefined,
     })
   }
@@ -339,6 +340,28 @@ describe('RoamEngine', () => {
     expect(b.engine.status).toBe('locked')
     expect(b.engine.backingOff()).toBe(false)
     expect(store.puts).toBe(1)
+  })
+
+  it('keeps a joining device\'s own profiles when some of them share an id', async () => {
+    const store = new MemoryStore()
+    const mac = new Device('mac', store, { profiles: [{ id: 'a', name: 'arm' }, { id: 'b', name: 'me' }, { id: 'c', name: 'bj' }] })
+    await mac.sync()
+    const win = new Device('win', store, {
+      profiles: [{ id: 'a', name: 'arm' }, { id: 'a', name: 'me' }, { id: 'w', name: 'win-only' }, { id: 'pwsh', type: 'local', name: 'PowerShell' }],
+    }, 'win32')
+    await win.sync()
+    await mac.sync()
+    expect(win.config.profiles.map((p: any) => p.name)).toEqual(['arm', 'me', 'bj', 'me', 'win-only', 'PowerShell'])
+    expect(mac.config.profiles.map((p: any) => p.name)).toEqual(['arm', 'me', 'bj', 'me', 'win-only'])
+  })
+
+  it('warns once when profiles share an id', async () => {
+    const store = new MemoryStore()
+    const a = new Device('A', store, { profiles: [{ id: 'x', name: 'wwn-sg(arm)' }, { id: 'x', name: 'wwn-sg(me)' }, { id: 'y', name: 'other' }] })
+    await a.sync()
+    await a.sync()
+    const warnings = a.logs.filter(l => l.includes('share one id'))
+    expect(warnings).toEqual([expect.stringContaining('“wwn-sg(arm)” and “wwn-sg(me)”')])
   })
 
   it('re-seeds an emptied cloud instead of deleting local settings', async () => {

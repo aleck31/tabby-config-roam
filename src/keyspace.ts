@@ -12,9 +12,17 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 function isIdArray(v: unknown): v is { id: string }[] {
-  if (!Array.isArray(v) || !v.length) return false
-  if (!v.every(i => isPlainObject(i) && typeof i.id === 'string')) return false
-  return new Set(v.map(i => i.id)).size === v.length
+  return Array.isArray(v) && !!v.length && v.every(i => isPlainObject(i) && typeof i.id === 'string')
+}
+
+/** Each item's key: its id, then `id~2`, `id~3`… for later items sharing it, so duplicates still merge one by one. */
+function itemKeys(list: { id: string }[]): string[] {
+  const seen = new Map<string, number>()
+  return list.map(it => {
+    const n = (seen.get(it.id) ?? 0) + 1
+    seen.set(it.id, n)
+    return n === 1 ? it.id : `${it.id}~${n}`
+  })
 }
 
 /** Keys stored per operating system, since they only make sense on the OS that set them. */
@@ -37,13 +45,23 @@ function isEmptyContainer(v: unknown): boolean {
   return Array.isArray(v) ? !v.length : isPlainObject(v) && !Object.keys(v).length
 }
 
+/** Names of items in an id-array field that share an id. They still merge one by one, but Tabby may mix them up. */
+export function sharedIds(list: unknown): string[][] {
+  if (!Array.isArray(list)) return []
+  const byId = new Map<string, string[]>()
+  for (const it of list) {
+    if (isPlainObject(it) && typeof it.id === 'string') byId.set(it.id, [...byId.get(it.id) ?? [], String(it.name ?? it.id)])
+  }
+  return [...byId.values()].filter(names => names.length > 1)
+}
+
 export function explode(config: Record<string, any>, fields: string[]): KeyMap {
   const out: KeyMap = new Map()
   for (const f of fields) {
     const v = config[f]
     if (v === undefined || isEmptyContainer(v)) continue
     if (!ATOMIC_FIELDS.includes(f) && isIdArray(v)) {
-      for (const item of v) out.set(`${f}#${item.id}`, item)
+      itemKeys(v).forEach((key, i) => out.set(`${f}#${key}`, v[i]))
     } else if (!ATOMIC_FIELDS.includes(f) && isPlainObject(v) && Object.keys(v).length) {
       for (const [k, sub] of Object.entries(v)) {
         if (sub !== undefined) out.set(`${f}.${k}`, sub)
@@ -67,8 +85,9 @@ export function applyKeys(target: Record<string, any>, merged: KeyMap, fields: s
     if (items.size) {
       const order = new Set<string>()
       for (const src of orderFrom) {
-        for (const it of Array.isArray(src[f]) ? src[f] : []) {
-          if (items.has(it?.id)) order.add(it.id)
+        if (!isIdArray(src[f])) continue
+        for (const key of itemKeys(src[f])) {
+          if (items.has(key)) order.add(key)
         }
       }
       for (const id of items.keys()) order.add(id)

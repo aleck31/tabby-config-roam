@@ -10,6 +10,7 @@
 ### Fixed
 
 - Turning roaming off is always logged
+- Profiles that share an id no longer make a joining device lose its own profiles; they merge one by one, and the log suggests re-creating one of them
 
 ## v0.5.0 — 2026-12-05
 

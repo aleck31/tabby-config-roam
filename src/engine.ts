@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto'
 import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
 import { roamedFields } from './categories'
-import { explode, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, HashMap, KeyMap } from './keyspace'
+import { explode, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
 export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'waiting' | 'error'
@@ -134,6 +134,7 @@ export class RoamEngine {
   private keyCache: { passphrase: string; salt: string; iterations: number; key: Buffer } | null = null
   private newParams: EncryptionParams | null = null
   private lastFailure = ''
+  private lastDuplicateWarning = ''
 
   constructor(private store: RoamStore, private state: StateStore, private host: EngineHost) {}
 
@@ -252,6 +253,7 @@ export class RoamEngine {
     const localConfig = this.host.readLocal()
     let local: KeyMap = explode(localConfig, fields)
     let localHashes = hashAll(local)
+    this.warnSharedIds(localConfig, fields)
     const saved = this.state.load()
     this.pending = diffCount(localHashes, onlyFields(saved?.base ?? {}, fields))
 
@@ -341,6 +343,15 @@ export class RoamEngine {
     }
     this.pending = 0
     return false
+  }
+
+  /** Tabby may mix up items that share an id; say so once so the user can re-create one. */
+  private warnSharedIds(config: Record<string, any>, fields: string[]): void {
+    const warning = ['profiles', 'groups'].filter(f => fields.includes(f)).flatMap(f => sharedIds(config[f]).map(names =>
+      `${f === 'profiles' ? 'Profiles' : 'Groups'} ${names.map(n => `“${n}”`).join(' and ')} share one id, so Tabby may mix them up. Re-create one of them to give it its own id.`,
+    )).join(' ')
+    if (warning && warning !== this.lastDuplicateWarning) this.host.log(warning, 'error')
+    this.lastDuplicateWarning = warning
   }
 
   /** The cloud's encryption state wins, except that a passphrase set while roaming was off encrypts the next write. */
