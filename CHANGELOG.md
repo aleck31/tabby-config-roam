@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- SSH known hosts, custom color schemes and the command and provider blacklists merge entry by entry: entries added on two devices at once are all kept, instead of one device's being dropped
 - The SSH X11 display, the WinSCP path and the screen the window docks to are kept on each device instead of roaming
 - With several Tabby windows open, a window left waiting on a confirmation dialog could keep syncing after another window had taken over and push an outdated config; it now writes nothing and asks you to try the action again
 - A storage service that accepts conditional writes but ignores them is now detected before the first write, and roaming warns once instead of silently losing one device's edit when two devices save at the same moment

@@ -15,14 +15,38 @@ function isIdArray(v: unknown): v is { id: string }[] {
   return Array.isArray(v) && !!v.length && v.every(i => isPlainObject(i) && typeof i.id === 'string')
 }
 
-/** Each item's key: its id, then `id~2`, `id~3`… for later items sharing it, so duplicates still merge one by one. */
-function itemKeys(list: { id: string }[]): string[] {
+/** Arrays without ids that merge item by item, keyed the way Tabby itself looks entries up. */
+const SET_ARRAYS: Record<string, (item: any) => string> = {
+  'ssh.knownHosts': h => `${h?.host}:${h?.port}:${h?.type}`,
+  'terminal.customColorSchemes': s => String(s?.name),
+  commandBlacklist: String,
+  providerBlacklist: String,
+}
+
+/** Each item's key: its id (or set key), then `key~2`, `key~3`… for later items sharing it, so duplicates still merge one by one. */
+function itemKeys(list: any[], keyOf: (item: any) => string = it => it.id): string[] {
   const seen = new Map<string, number>()
   return list.map(it => {
-    const n = (seen.get(it.id) ?? 0) + 1
-    seen.set(it.id, n)
-    return n === 1 ? it.id : `${it.id}~${n}`
+    const key = keyOf(it)
+    const n = (seen.get(key) ?? 0) + 1
+    seen.set(key, n)
+    return n === 1 ? key : `${key}~${n}`
   })
+}
+
+/** Item keys of `list` at `path`, or none when it is not an array merged item by item. */
+function listKeys(path: string, list: unknown): string[] {
+  if (!Array.isArray(list)) return []
+  if (SET_ARRAYS[path]) return itemKeys(list, SET_ARRAYS[path])
+  return isIdArray(list) ? itemKeys(list) : []
+}
+
+/** `items` in the order the `sources` list them, then any others. */
+function ordered(path: string, items: Map<string, unknown>, sources: unknown[]): unknown[] {
+  const order = new Set<string>()
+  for (const src of sources) for (const key of listKeys(path, src)) if (items.has(key)) order.add(key)
+  for (const key of items.keys()) order.add(key)
+  return [...order].map(key => items.get(key))
 }
 
 /** Sub-keys that name something on this machine only (a display, a screen, an install path); they never roam. */
@@ -121,12 +145,16 @@ export function explode(config: Record<string, any>, fields: string[], defaults:
   for (const f of fields) {
     const v = config[f]
     if (v === undefined || isEmptyContainer(v) || (!keepsUnder(f) && isDefault(v, defaults[f]))) continue
-    if (!ATOMIC_FIELDS.includes(f) && isIdArray(v)) {
-      itemKeys(v).forEach((key, i) => out.set(`${f}#${key}`, v[i]))
+    if (!ATOMIC_FIELDS.includes(f) && (isIdArray(v) || (SET_ARRAYS[f] && Array.isArray(v)))) {
+      listKeys(f, v).forEach((key, i) => out.set(`${f}#${key}`, v[i]))
     } else if (!ATOMIC_FIELDS.includes(f) && isPlainObject(v) && Object.keys(v).length) {
       for (const [k, sub] of Object.entries(v)) {
         if (sub === undefined || DEVICE_ONLY_KEYS.includes(`${f}.${k}`)) continue
-        if (keep.has(`${f}.${k}`) || !isDefault(sub, defaults[f]?.[k])) out.set(`${f}.${k}`, sub)
+        if (SET_ARRAYS[`${f}.${k}`] && Array.isArray(sub)) {
+          listKeys(`${f}.${k}`, sub).forEach((key, i) => out.set(`${f}.${k}#${key}`, sub[i]))
+        } else if (keep.has(`${f}.${k}`) || !isDefault(sub, defaults[f]?.[k])) {
+          out.set(`${f}.${k}`, sub)
+        }
       }
     } else {
       out.set(f, v)
@@ -145,17 +173,24 @@ export function applyKeys(target: Record<string, any>, merged: KeyMap, fields: s
       else if (k.startsWith(`${f}#`)) items.set(k.slice(f.length + 1), v)
     }
     if (items.size) {
-      const order = new Set<string>()
-      for (const src of orderFrom) {
-        if (!isIdArray(src[f])) continue
-        for (const key of itemKeys(src[f])) {
-          if (items.has(key)) order.add(key)
+      target[f] = ordered(f, items, orderFrom.map(src => src[f]))
+    } else if (subs.length) {
+      // `knownHosts#h:22:ssh-ed25519` and the like gather back into their list.
+      const lists = new Map<string, Map<string, unknown>>()
+      const plain: [string, unknown][] = []
+      for (const [k, v] of subs) {
+        const hash = k.indexOf('#')
+        const name = hash > 0 ? k.slice(0, hash) : ''
+        if (name && SET_ARRAYS[`${f}.${name}`]) {
+          if (!lists.has(name)) lists.set(name, new Map())
+          lists.get(name)!.set(k.slice(hash + 1), v)
+        } else {
+          plain.push([k, v])
         }
       }
-      for (const id of items.keys()) order.add(id)
-      target[f] = [...order].map(id => items.get(id))
-    } else if (subs.length) {
-      target[f] = { ...deviceOnly(target[f], f), ...Object.fromEntries(subs) }
+      const rebuilt = Object.fromEntries(plain)
+      for (const [name, items] of lists) rebuilt[name] = ordered(`${f}.${name}`, items, orderFrom.map(src => src[f]?.[name]))
+      target[f] = { ...deviceOnly(target[f], f), ...rebuilt }
     } else if (merged.has(f)) {
       target[f] = merged.get(f)
     } else if (Object.keys(deviceOnly(target[f], f)).length) {
@@ -202,6 +237,8 @@ export function describeKey(key: string, value: unknown): string {
   if (sep === '#' && field === 'profiles') return `profile “${name ?? rest}”`
   if (sep === '#' && field === 'groups') return `group “${name ?? rest}”`
   if (sep === '.' && field === 'hotkeys') return `hotkey ${rest}`
+  if (sep === '.' && rest.startsWith('knownHosts#')) return `known host ${rest.slice('knownHosts#'.length)}`
+  if (sep === '.' && rest.startsWith('customColorSchemes#')) return `color scheme “${name ?? rest.slice('customColorSchemes#'.length)}”`
   return key
 }
 

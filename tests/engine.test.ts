@@ -527,6 +527,26 @@ describe('RoamEngine', () => {
     expect(store.doc().data.ssh).toEqual({ x11Display: 'old:0', verifyHostKeys: false })
   })
 
+  it('merges lists without ids item by item: known hosts, color schemes and blacklists added on two devices at once', async () => {
+    const store = new MemoryStore()
+    const host = (h: string) => ({ host: h, port: 22, type: 'ssh-ed25519', digest: `d-${h}` })
+    const a = new Device('A', store, { ssh: { knownHosts: [host('h0')] }, terminal: { customColorSchemes: [{ name: 'base' }] }, commandBlacklist: ['x'] })
+    const b = new Device('B', store, {})
+    await a.sync(); await b.sync(); await a.sync()
+    a.config.ssh.knownHosts.push(host('h1')); a.config.terminal.customColorSchemes.push({ name: 'from-a' }); a.config.commandBlacklist.push('a')
+    b.config.ssh.knownHosts.push(host('h2')); b.config.terminal.customColorSchemes.push({ name: 'from-b' }); b.config.commandBlacklist.push('b')
+    await a.sync(); await b.sync(); await a.sync()
+    for (const d of [a, b]) {
+      expect(d.config.ssh.knownHosts.map((h: any) => h.host).sort()).toEqual(['h0', 'h1', 'h2'])
+      expect(d.config.terminal.customColorSchemes.map((c: any) => c.name).sort()).toEqual(['base', 'from-a', 'from-b'])
+      expect([...d.config.commandBlacklist].sort()).toEqual(['a', 'b', 'x'])
+    }
+    // A re-trusted host (new digest) and a removal still roam.
+    b.config.ssh.knownHosts = b.config.ssh.knownHosts.filter((h: any) => h.host !== 'h1').map((h: any) => h.host === 'h0' ? { ...h, digest: 'new' } : h)
+    await b.sync(); await a.sync()
+    expect(a.config.ssh.knownHosts.map((h: any) => `${h.host}=${h.digest}`).sort()).toEqual(['h0=new', 'h2=d-h2'])
+  })
+
   it('never roams the plugin blacklist, which could disable this plugin everywhere', async () => {
     const store = new MemoryStore()
     const a = new Device('A', store, { enableWelcomeTab: false, pluginBlacklist: ['tabby-config-roam'] })
