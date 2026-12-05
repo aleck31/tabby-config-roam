@@ -83,13 +83,17 @@ export class S3Adapter implements RoamStore {
   private async adoptLegacy(): Promise<boolean> {
     const old = await this.getObject(LEGACY_DOC)
     if (old.kind !== 'ok') return false
+    let env: Record<string, any>
     try {
-      if (JSON.parse(old.body.toString('utf-8'))?.format !== 'tabby-config-roam') return false
+      env = JSON.parse(old.body.toString('utf-8'))
+      if (env?.format !== 'tabby-config-roam') return false
     } catch {
       return false
     }
+    // A new id: devices still on 0.5.0 keep editing config.json, and their base from it must not apply to this copy.
+    const adopted = Buffer.from(JSON.stringify({ ...env, id: randomBytes(8).toString('hex') }, null, 2), 'utf-8')
     try {
-      await this.put(old.body, { ifNoneMatch: '*' })
+      await this.put(adopted, { ifNoneMatch: '*' })
     } catch (e) {
       // Another device copied it first.
       if (!(e instanceof PreconditionFailed)) throw e
@@ -144,7 +148,8 @@ export class S3Adapter implements RoamStore {
   }
 
   async deleteAll(): Promise<void> {
-    for (const name of [DOC, LEGACY_DOC, README, ...LEGACY_V04]) {
+    // Legacy first: a device polling between the deletes would otherwise adopt the stale config.json again.
+    for (const name of [LEGACY_DOC, ...LEGACY_V04, DOC, README]) {
       await this.send(new DeleteObjectCommand({ Bucket: this.config.bucket, Key: this.key(name) }))
     }
   }

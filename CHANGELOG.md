@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Clear Cloud Data could be undone by a device that polled mid-clear and re-adopted the old 0.5.0 `config.json`, reverting every device to it; the old file is now deleted first
+- Taking over a 0.5.0 `config.json` gives the copy a new identity, so a device still on 0.5.0 joins it on upgrade instead of having its recent edits reverted
 - When two devices of the same OS joined at once, the slower one could lose its local shell profiles and other per-OS settings
 - Connecting to a profile or opening the profile selector no longer uploads the defaults Tabby fills into the stored profile, which could undo another device's edit to that profile or pin one Tabby version's SSH algorithm lists on every device
 - Disabled plugins no longer roam: disabling a plugin, including Config Roam itself, on one device no longer disables it on every device
