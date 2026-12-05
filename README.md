@@ -108,7 +108,7 @@ Joining takes the cloud value for every setting both sides have; settings only o
 
 - **Export / Import Config** — move plugin settings (S3 settings and credentials or profile name, passphrase, categories) between devices; a profile must exist on the importing device
 - **Clear Cloud Data** — delete this plugin's files under the prefix and turn roaming off on this device
-- **Check for Update** — compare with the latest version on npm
+- **Check for Update** — compare with the latest version on npm; **Update** installs it through Tabby's plugin installer, then **Restart Tabby** loads it
 
 ## How It Works
 

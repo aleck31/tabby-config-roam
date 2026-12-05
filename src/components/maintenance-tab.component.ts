@@ -1,5 +1,5 @@
 import { Component } from '@angular/core'
-import { ConfigService } from 'tabby-core'
+import { ConfigService, HostAppService, PlatformService } from 'tabby-core'
 import { RoamService } from '../roam.service'
 import { FORM_STYLES, Result, SettingsUi, compareVersions } from './shared'
 
@@ -19,8 +19,13 @@ declare const PLUGIN_VERSION: string
         <small class="text-muted">Shown on other devices as “last change by …”; defaults to the hostname. Version v{{ version }}</small>
       </div>
       <div class="form-group">
-        <button class="btn btn-info" (click)="doCheckUpdate()" [disabled]="checkingUpdate">{{ checkingUpdate ? 'Checking...' : 'Check for Update' }}</button>
-        <span *ngIf="updateResult" class="ms-2" [class.text-success]="!updateResult.hasUpdate" [class.text-info]="updateResult.hasUpdate">{{ updateResult.message }}</span>
+        <div class="d-flex align-items-center flex-wrap" style="gap: 0.5rem;">
+          <button class="btn btn-info text-nowrap" (click)="doCheckUpdate()" [disabled]="checkingUpdate || updating">{{ checkingUpdate ? 'Checking...' : 'Check for Update' }}</button>
+          <button *ngIf="latest && !installed" class="btn btn-primary text-nowrap" (click)="doUpdate()" [disabled]="updating">{{ updating ? 'Updating…' : 'Update to v' + latest }}</button>
+          <button *ngIf="installed" class="btn btn-primary text-nowrap" (click)="hostApp.relaunch()">Restart Tabby</button>
+          <span *ngIf="updateResult" [class.text-success]="updateResult.success" [class.text-danger]="!updateResult.success">{{ updateResult.message }}</span>
+          <a *ngIf="latest && !installed && !updating" href="#" (click)="$event.preventDefault(); platform.openExternal(releaseUrl())">What's new</a>
+        </div>
       </div>
 
       <hr>
@@ -45,7 +50,12 @@ declare const PLUGIN_VERSION: string
 export class MaintenanceTabComponent {
   version = PLUGIN_VERSION
   checkingUpdate = false
-  updateResult: { hasUpdate: boolean; message: string } | null = null
+  updateResult: Result = null
+  /** A newer published version, once found. */
+  latest: string | null = null
+  updating = false
+  /** The newer version is installed and loads after a restart. */
+  installed = false
   importResult: Result = null
   clearingCloud = false
   clearResult: Result = null
@@ -54,7 +64,31 @@ export class MaintenanceTabComponent {
     public config: ConfigService,
     public roam: RoamService,
     public ui: SettingsUi,
+    public platform: PlatformService,
+    public hostApp: HostAppService,
   ) {}
+
+  releaseUrl(): string {
+    return `https://github.com/aleck31/tabby-config-roam/releases/tag/v${this.latest}`
+  }
+
+  /** Installs the newer version through Tabby's own plugin installer; it loads after a restart. */
+  async doUpdate(): Promise<void> {
+    if (!this.latest) return
+    this.updating = true
+    this.updateResult = { success: true, message: `Installing v${this.latest}` }
+    try {
+      await this.platform.installPlugin('tabby-config-roam', this.latest)
+      this.installed = true
+      this.config.requestRestart()
+      this.roam.log(`Plugin updated to v${this.latest}; restart Tabby to load it`, 'success')
+      this.updateResult = { success: true, message: `v${this.latest} installed. Restart Tabby to load it.` }
+    } catch (e: any) {
+      this.updateResult = { success: false, message: `Update failed: ${e?.message || e}` }
+    } finally {
+      this.updating = false
+    }
+  }
 
   async doCheckUpdate(): Promise<void> {
     this.checkingUpdate = true
@@ -63,11 +97,12 @@ export class MaintenanceTabComponent {
       const res = await fetch('https://registry.npmjs.org/tabby-config-roam/latest')
       const latest: string = (await res.json()).version
       const order = compareVersions(latest, this.version)
+      this.latest = order > 0 && !this.installed ? latest : this.latest
       this.updateResult = order > 0
-        ? { hasUpdate: true, message: `New version available: v${latest}` }
-        : { hasUpdate: false, message: order < 0 ? `v${this.version} is newer than the published v${latest}.` : 'You are on the latest version.' }
+        ? { success: true, message: `v${latest} is available.` }
+        : { success: true, message: order < 0 ? `v${this.version} is newer than the published v${latest}.` : 'You are on the latest version.' }
     } catch {
-      this.updateResult = { hasUpdate: false, message: 'Failed to check for updates.' }
+      this.updateResult = { success: false, message: 'Failed to check for updates.' }
     } finally {
       this.checkingUpdate = false
     }

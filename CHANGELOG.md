@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Update to vX** in the Maintenance tab installs a newer version through Tabby's plugin installer, with **Restart Tabby** to load it and a link to the release notes
+
 ### Changed
 
 - Storage settings take effect only when you click **Apply** (with **Discard** to drop edits); browsing providers or typing no longer pauses roaming, and roaming never pauses on its own
