@@ -527,6 +527,39 @@ describe('RoamEngine', () => {
     expect(store.doc().data.ssh).toEqual({ x11Display: 'old:0', verifyHostKeys: false })
   })
 
+  it('keeps local shell and serial defaults, serial profiles and local layouts on each device; SSH layouts roam', async () => {
+    const store = new MemoryStore()
+    // Shapes as Tabby stores them: SplitLayoutProfilesService.createProfile and each tab's getRecoveryToken.
+    const ssh = { id: 'ssh:custom:prod:1', type: 'ssh', name: 'prod', group: 'g1', options: { host: '10.0.0.1' } }
+    const layout = (id: string, ...tabs: any[]) => ({ id: `split-layout:custom:${id}`, type: 'split-layout', name: id, options: { recoveryToken: { type: 'app:split-tab', orientation: 'h', ratios: [0.5, 0.5], children: tabs } } })
+    const sshTab = { type: 'app:ssh-tab', profile: ssh, savedState: false }
+    const localTab = (cwd: string) => ({ type: 'app:split-tab', orientation: 'v', ratios: [1], children: [{ type: 'app:local-tab', profile: { type: 'local', options: { command: '/bin/zsh', cwd } } }] })
+    const serial = (id: string, port: string) => ({ id: `serial:custom:${id}`, type: 'serial', name: id, options: { port, baudrate: 115200 } })
+    const a = new Device('A', store, {
+      profiles: [ssh, layout('ops', sshTab, sshTab), layout('dev', sshTab, localTab('/Users/a/src')), serial('board', '/dev/tty.usbserial-1')],
+      groups: [{ id: 'g1', name: 'Servers', defaults: { ssh: { options: { port: 2222 } }, local: { options: { cwd: '/Users/a' } } } }],
+      profileDefaults: { ssh: { options: { x11: true } }, local: { options: { cwd: '/Users/a' } }, serial: { options: { baudrate: 9600 } } },
+    })
+    const b = new Device('B', store, {
+      profiles: [serial('router', 'COM3')],
+      profileDefaults: { local: { options: { cwd: 'C:\\Users\\b' } } },
+    }, 'win32')
+    await a.sync(); await b.sync(); await a.sync()
+
+    expect(b.config.profiles.map((p: any) => p.name)).toEqual(['prod', 'ops', 'router'])
+    expect(b.config.groups).toEqual([{ id: 'g1', name: 'Servers', defaults: { ssh: { options: { port: 2222 } } } }])
+    expect(b.config.profileDefaults).toEqual({ ssh: { options: { x11: true } }, local: { options: { cwd: 'C:\\Users\\b' } } })
+    const cloud = JSON.stringify(store.doc().data)
+    for (const machineOnly of ['/Users/a', 'usbserial', 'COM3', 'C:\\\\Users']) expect(cloud).not.toContain(machineOnly)
+
+    // B renames the group; A keeps its own local defaults in it, and its own layouts and serial profile.
+    b.config.groups[0].name = 'Prod servers'
+    await b.sync(); await a.sync()
+    expect(a.config.groups[0]).toEqual({ id: 'g1', name: 'Prod servers', defaults: { ssh: { options: { port: 2222 } }, local: { options: { cwd: '/Users/a' } } } })
+    expect(a.config.profiles.map((p: any) => p.name)).toEqual(['prod', 'ops', 'dev', 'board'])
+    expect(a.config.profileDefaults.serial).toEqual({ options: { baudrate: 9600 } })
+  })
+
   it('merges lists without ids item by item: known hosts, color schemes and blacklists added on two devices at once', async () => {
     const store = new MemoryStore()
     const host = (h: string) => ({ host: h, port: 22, type: 'ssh-ed25519', digest: `d-${h}` })

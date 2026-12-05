@@ -49,8 +49,40 @@ function ordered(path: string, items: Map<string, unknown>, sources: unknown[]):
   return [...order].map(key => items.get(key))
 }
 
-/** Sub-keys that name something on this machine only (a display, a screen, an install path); they never roam. */
-export const DEVICE_ONLY_KEYS = ['ssh.x11Display', 'ssh.winSCPPath', 'appearance.dockScreen']
+/** Sub-keys that name something on this machine only (a display, a screen, an install path, local shell or serial defaults); they never roam. */
+export const DEVICE_ONLY_KEYS = ['ssh.x11Display', 'ssh.winSCPPath', 'appearance.dockScreen', 'profileDefaults.local', 'profileDefaults.serial']
+
+/** Profile providers whose group defaults stay on each device, like their global defaults. */
+const DEVICE_ONLY_GROUP_DEFAULTS = ['local', 'serial']
+
+/** Tabs a saved layout can reopen on any machine: connections, not local shells or serial ports. */
+const ROAMING_TABS = ['app:ssh-tab', 'app:telnet-tab']
+
+function roamingLayout(token: any): boolean {
+  if (!isPlainObject(token)) return true
+  if (token.type === 'app:split-tab') return (Array.isArray(token.children) ? token.children : []).every(roamingLayout)
+  return ROAMING_TABS.includes(token.type as string)
+}
+
+/** Items that only work on the machine that saved them: serial profiles, and saved layouts holding a local or serial tab. */
+function isDeviceOnlyItem(f: string, item: any): boolean {
+  if (f !== 'profiles' || !isPlainObject(item)) return false
+  return item.type === 'serial' || (item.type === 'split-layout' && !roamingLayout((item.options as any)?.recoveryToken))
+}
+
+/** `item` without the parts that stay on each device. */
+function sharedItem(f: string, item: any): any {
+  if (f !== 'groups' || !isPlainObject(item?.defaults) || !DEVICE_ONLY_GROUP_DEFAULTS.some(k => k in item.defaults)) return item
+  const defaults = Object.fromEntries(Object.entries(item.defaults).filter(([k]) => !DEVICE_ONLY_GROUP_DEFAULTS.includes(k)))
+  return { ...item, defaults }
+}
+
+/** `item` from the cloud or a merge, with the device-only parts `own` (this target's copy) holds put back. */
+function withOwnParts(f: string, item: any, own: any): any {
+  if (f !== 'groups' || !isPlainObject(own?.defaults)) return item
+  const kept = Object.entries(own.defaults).filter(([k]) => DEVICE_ONLY_GROUP_DEFAULTS.includes(k))
+  return kept.length ? { ...item, defaults: { ...item.defaults, ...Object.fromEntries(kept) } } : item
+}
 
 /** Keys stored per operating system, since they only make sense on the OS that set them. */
 export function isPlatformKey(key: string, value: unknown): boolean {
@@ -146,7 +178,7 @@ export function explode(config: Record<string, any>, fields: string[], defaults:
     const v = config[f]
     if (v === undefined || isEmptyContainer(v) || (!keepsUnder(f) && isDefault(v, defaults[f]))) continue
     if (!ATOMIC_FIELDS.includes(f) && (isIdArray(v) || (SET_ARRAYS[f] && Array.isArray(v)))) {
-      listKeys(f, v).forEach((key, i) => out.set(`${f}#${key}`, v[i]))
+      listKeys(f, v).forEach((key, i) => { if (!isDeviceOnlyItem(f, v[i])) out.set(`${f}#${key}`, sharedItem(f, v[i])) })
     } else if (!ATOMIC_FIELDS.includes(f) && isPlainObject(v) && Object.keys(v).length) {
       for (const [k, sub] of Object.entries(v)) {
         if (sub === undefined || DEVICE_ONLY_KEYS.includes(`${f}.${k}`)) continue
@@ -168,10 +200,13 @@ export function applyKeys(target: Record<string, any>, merged: KeyMap, fields: s
   for (const f of fields) {
     const subs: [string, unknown][] = []
     const items = new Map<string, unknown>()
+    const own = new Map(listKeys(f, target[f]).map((key, i) => [key, target[f][i]]))
     for (const [k, v] of merged) {
       if (k.startsWith(`${f}.`)) subs.push([k.slice(f.length + 1), v])
-      else if (k.startsWith(`${f}#`)) items.set(k.slice(f.length + 1), v)
+      else if (k.startsWith(`${f}#`)) items.set(k.slice(f.length + 1), withOwnParts(f, v, own.get(k.slice(f.length + 1))))
     }
+    // This target's device-only items (its serial profiles, local layouts) stay where they are.
+    for (const [key, item] of own) if (isDeviceOnlyItem(f, item) && !items.has(key)) items.set(key, item)
     if (items.size) {
       target[f] = ordered(f, items, orderFrom.map(src => src[f]))
     } else if (subs.length) {

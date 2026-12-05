@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Serial connections, local shell and serial defaults (global and per group) and saved layouts holding a local shell or serial tab stay on the device that set them, instead of reaching other machines where their paths, user names or ports don't exist; saved layouts of SSH or Telnet tabs still roam everywhere
+
 ## v0.5.4 — 2026-12-05
 
 ### Fixed
