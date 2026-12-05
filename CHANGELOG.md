@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+## v0.5.3 — 2026-12-05
+
 ### Fixed
 
+- A check that hangs, for example on an AWS credential prompt, is abandoned after 2 minutes instead of leaving roaming stuck on "syncing" and blocking Sync Now and Clear Cloud Data; it writes nothing if it resumes later
 - If another Tabby window saved or reloaded its config at the moment a change from the cloud was applied, the next check could push the old value back to every device; the change is now applied again instead
 - The log says when a change removed something, including a profile another device deleted while this one was editing it, instead of only "kept the cloud value"
 - SSH known hosts, custom color schemes and the command and provider blacklists merge entry by entry: entries added on two devices at once are all kept, instead of one device's being dropped

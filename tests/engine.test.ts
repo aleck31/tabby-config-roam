@@ -614,6 +614,24 @@ describe('RoamEngine', () => {
     expect([store.puts, a.writes]).toEqual([puts, writes])
   })
 
+  it('abandons a check that hangs, and that check writes nothing if it resumes later', async () => {
+    const { store, a } = await converged()
+    a.engine.passTimeoutMs = 50
+    a.config.profiles.push({ id: 'p9', name: 'late' })
+    let release: () => void = () => undefined
+    store.beforeGet = () => new Promise<void>(r => { release = r })
+    const puts = store.puts
+    await a.engine.reconcile()
+    expect(a.engine.status).toBe('error')
+    expect(a.engine.message).toContain('abandoned')
+    release()
+    await new Promise(r => setTimeout(r, 20))
+    expect(store.puts).toBe(puts)
+    await a.engine.reconcile()
+    expect(a.engine.status).toBe('synced')
+    expect(store.doc().data.profiles.map((p: any) => p.id)).toContain('p9')
+  })
+
   it('never roams the plugin blacklist, which could disable this plugin everywhere', async () => {
     const store = new MemoryStore()
     const a = new Device('A', store, { enableWelcomeTab: false, pluginBlacklist: ['tabby-config-roam'] })

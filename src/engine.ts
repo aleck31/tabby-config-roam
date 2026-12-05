@@ -166,6 +166,10 @@ export class RoamEngine {
   failures = 0
   private warnedUnconditional = false
   private stopped = false
+  /** Bumped when a pass is abandoned, so that pass writes nothing if it ever resumes. */
+  private generation = 0
+  /** A pass can hang on a credential prompt or helper with no timeout of its own. */
+  passTimeoutMs = 120_000
   private lastDrift = ''
 
   private remote: Remote | null = null
@@ -193,8 +197,8 @@ export class RoamEngine {
     this.stopped = true
   }
 
-  private guard(): void {
-    if (this.stopped || !this.host.active()) throw new InactiveError('Another Tabby window took over roaming before this action finished; try again.')
+  private guard(generation = this.generation): void {
+    if (this.stopped || generation !== this.generation || !this.host.active()) throw new InactiveError('Another Tabby window took over roaming before this action finished; try again.')
   }
 
   reconcile(): Promise<void> {
@@ -330,7 +334,7 @@ export class RoamEngine {
   private async sync(): Promise<void> {
     this.status = 'syncing'
     try {
-      for (let conflicts = 0; await this.pass();) {
+      for (let conflicts = 0; await this.timed(this.pass(this.generation));) {
         if (++conflicts >= 5) throw new Error('The cloud config keeps changing; retrying on the next check.')
       }
       this.status = 'synced'
@@ -354,8 +358,25 @@ export class RoamEngine {
     }
   }
 
+  private async timed(pass: Promise<boolean>): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        this.generation++
+        reject(new Error(`A check took longer than ${Math.round(this.passTimeoutMs / 1000)} s (for example waiting for AWS credentials) and was abandoned; roaming tries again on the next check.`))
+      }, this.passTimeoutMs)
+    })
+    pass.catch(() => undefined)
+    try {
+      return await Promise.race([pass, timeout])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   /** One reconcile attempt; returns true when the write lost a race and the attempt must be redone. */
-  private async pass(): Promise<boolean> {
+  private async pass(generation: number): Promise<boolean> {
+    const guard = (): void => this.guard(generation)
     if (!this.host.localWritable()) throw new WaitingError('Tabby\'s vault is locked, and your config file is encrypted with it. Roaming resumes once you unlock the vault.')
     let fields = roamedFields(this.host.categories())
     const defaults = this.host.defaults()
@@ -390,7 +411,7 @@ export class RoamEngine {
       localHashes = hashAll(local)
     }
     const save = (etag: string, hashes: HashMap, encrypted: boolean): void => {
-      this.guard()
+      guard()
       this.state.save({ etag, base: { ...keep, ...hashes }, encrypted, docId })
     }
 
@@ -433,7 +454,7 @@ export class RoamEngine {
       const next = { ...fresh }
       applyKeys(next, merged, fields, remoteData, remoteSlot ?? {}, fresh)
       const written = hashAll(explodeLocal(next))
-      this.guard()
+      guard()
       await this.host.writeLocal(next)
       // A save or reload from another window can land around the write; agreeing on the cloud then would push a revert.
       // The same difference twice in a row is Tabby normalising the value, not a race, so it no longer retries.
@@ -463,7 +484,7 @@ export class RoamEngine {
       let etag: string
       try {
         const body = await this.seal(data, encryption, this.host.passphrase(), docId)
-        this.guard()
+        guard()
         etag = await this.store.put(body, remote ? { ifMatch: remote.etag } : { ifNoneMatch: '*' })
       } catch (e) {
         if (e instanceof PreconditionFailed) return true
