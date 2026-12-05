@@ -166,6 +166,7 @@ export class RoamEngine {
   failures = 0
   private warnedUnconditional = false
   private stopped = false
+  private lastDrift = ''
 
   private remote: Remote | null = null
   private chain: Promise<unknown> = Promise.resolve()
@@ -431,8 +432,17 @@ export class RoamEngine {
       if (diffCount(hashAll(explodeLocal(fresh)), localHashes)) return true
       const next = { ...fresh }
       applyKeys(next, merged, fields, remoteData, remoteSlot ?? {}, fresh)
+      const written = hashAll(explodeLocal(next))
       this.guard()
       await this.host.writeLocal(next)
+      // A save or reload from another window can land around the write; agreeing on the cloud then would push a revert.
+      // The same difference twice in a row is Tabby normalising the value, not a race, so it no longer retries.
+      const drift = diffKeys(hashAll(explodeLocal(this.host.readLocal())), written).sort().join('\n')
+      if (drift && drift !== this.lastDrift) {
+        this.lastDrift = drift
+        return true
+      }
+      this.lastDrift = ''
       // Until the push below lands, the cloud state is what both sides agree on.
       // Without this OS's slot the cloud holds none of its per-OS keys, so local ones are not agreed yet.
       save(remote.etag, remoteSlot ? remoteHashes : hashAll(remoteShared), !!remote.encryption)

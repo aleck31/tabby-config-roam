@@ -558,6 +558,32 @@ describe('RoamEngine', () => {
     expect(b.logs.join('\n')).toContain('A removed profile “dev-edited”, which this device had changed; removed here too')
   })
 
+  it('does not agree on the cloud when another window\'s reload undoes the applied change, so no revert is pushed', async () => {
+    const { store, a, b } = await converged()
+    b.config.profiles[0].name = 'renamed'
+    await b.sync()
+    // Right after A applies the rename, a stale reload from another Tabby window puts the old name back, once.
+    let stale = true
+    a.afterWrite = c => { if (stale) { stale = false; c.profiles[0].name = 'prod' } }
+    await a.sync(); await b.sync(); await a.sync()
+    expect(a.config.profiles[0].name).toBe('renamed')
+    expect(b.config.profiles[0].name).toBe('renamed')
+    expect(store.doc().data.profiles[0].name).toBe('renamed')
+  })
+
+  it('still converges when Tabby always rewrites a value it is given', async () => {
+    const { store, a, b } = await converged()
+    b.config.profiles[0].name = 'Renamed'
+    await b.sync()
+    a.afterWrite = c => { c.profiles[0].name = c.profiles[0].name.toLowerCase() }
+    await a.sync(); await b.sync(); await a.sync(); await b.sync()
+    expect(a.engine.status).toBe('synced')
+    expect([a.config.profiles[0].name, b.config.profiles[0].name]).toEqual(['renamed', 'renamed'])
+    const puts = store.puts
+    await a.sync(); await b.sync()
+    expect(store.puts).toBe(puts)
+  })
+
   it('never roams the plugin blacklist, which could disable this plugin everywhere', async () => {
     const store = new MemoryStore()
     const a = new Device('A', store, { enableWelcomeTab: false, pluginBlacklist: ['tabby-config-roam'] })
