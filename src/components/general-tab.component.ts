@@ -154,7 +154,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'decide' | 'encrypted' |
         <div class="col-6">
           <label>{{ encryptionMode() === 'encrypted' ? 'New Passphrase' : 'Passphrase' }}</label>
           <div class="input-with-icon">
-            <input [type]="showPassphrase ? 'text' : 'password'" class="form-control" [(ngModel)]="passphraseInput" placeholder="At least 6 characters">
+            <input [type]="showPassphrase ? 'text' : 'password'" class="form-control" [(ngModel)]="passphraseInput" placeholder="At least 8 characters">
             <button type="button" class="icon-btn" (click)="showPassphrase = !showPassphrase" [title]="showPassphrase ? 'Hide' : 'Show'">
               <i class="fas fa-fw" [class.fa-eye]="!showPassphrase" [class.fa-eye-slash]="showPassphrase"></i>
             </button>
@@ -343,7 +343,8 @@ export class GeneralTabComponent implements OnDestroy {
   }
 
   private passphraseProblem(p: string): string | null {
-    if (p.length < 6) return 'Passphrase must be at least 6 characters.'
+    // Applies when a passphrase is set or changed; existing ones are left alone.
+    if (p.length < 8) return 'Passphrase must be at least 8 characters.'
     if (!/^[\x20-\x7E]+$/.test(p)) return 'Passphrase must contain only ASCII letters, digits, symbols or spaces.'
     return null
   }
