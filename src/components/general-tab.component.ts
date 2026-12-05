@@ -7,7 +7,7 @@ import { AwsProfile, listProfiles } from '../aws-profiles'
 import { STORAGE_PROVIDERS } from '../providers'
 import { FORM_STYLES, Result, SettingsUi, logTime } from './shared'
 
-type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
+type EncryptionMode = 'local' | 'checking' | 'locked' | 'decide' | 'encrypted' | 'plain'
 
 @Component({
   selector: 'roam-general-tab',
@@ -21,6 +21,11 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
         <button class="btn btn-primary" (click)="doSyncNow()" [disabled]="!canSyncNow()">Sync Now</button>
       </div>
       <small *ngIf="syncError" class="text-danger d-block mb-2">{{ syncError }}</small>
+    <div *ngIf="roam.view.status === 'unencrypted'" class="form-group d-flex align-items-center flex-wrap" style="gap: 0.5rem;">
+      <button class="btn btn-warning text-nowrap" (click)="doUnencrypted('accept')" [disabled]="busy">Accept</button>
+      <button class="btn btn-primary text-nowrap" (click)="doUnencrypted('reencrypt')" [disabled]="busy || !hasStoredPassphrase()">Re-encrypt</button>
+      <small *ngIf="unencryptedResult" [class.text-success]="unencryptedResult.success" [class.text-danger]="!unencryptedResult.success">{{ unencryptedResult.message }}</small>
+    </div>
 
       <div class="form-group d-flex align-items-center" style="gap: 1rem;">
         <label class="mb-0">
@@ -138,12 +143,13 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
           <small *ngIf="!hasStoredPassphrase()" class="text-warning">🔓 No passphrase. Set one before enabling roaming to keep the cloud config encrypted from the first upload.</small>
         </div>
         <div *ngSwitchCase="'checking'" class="form-group"><small class="text-muted">Checking the cloud config…</small></div>
+        <div *ngSwitchCase="'decide'" class="form-group"><small class="text-warning">Choose Accept or Re-encrypt above first.</small></div>
         <div *ngSwitchCase="'locked'" class="form-group"><small class="text-warning">🔐 The cloud config is encrypted. Enter its passphrase to roam on this device.</small></div>
         <div *ngSwitchCase="'encrypted'" class="form-group"><small class="text-success">🔒 The cloud config is encrypted with your passphrase.</small></div>
         <div *ngSwitchCase="'plain'" class="form-group"><small class="text-warning">🔓 The cloud config is not encrypted: anyone with access to the storage can read it.</small></div>
       </ng-container>
 
-      <div class="form-group row" *ngIf="encryptionMode() !== 'checking'">
+      <div class="form-group row" *ngIf="encryptionMode() !== 'checking' && encryptionMode() !== 'decide'">
         <div class="col-6">
           <label>{{ encryptionMode() === 'encrypted' ? 'New Passphrase' : 'Passphrase' }}</label>
           <div class="input-with-icon">
@@ -183,6 +189,7 @@ export class GeneralTabComponent implements OnDestroy {
   showSecretKey = false
   busy = false
   encryptionResult: Result = null
+  unencryptedResult: Result = null
   profiles: AwsProfile[] = []
   providers = STORAGE_PROVIDERS
   /** Storage settings being edited; they reach the config only on Apply. */
@@ -282,6 +289,8 @@ export class GeneralTabComponent implements OnDestroy {
         return { color: '#e5a34b', title: 'Passphrase needed', detail: e.message }
       case 'waiting':
         return { color: '#e5a34b', title: 'Waiting for the vault', detail: e.message }
+      case 'unencrypted':
+        return { color: '#e5a34b', title: 'Cloud config no longer encrypted', detail: e.message }
       case 'error':
         return { color: '#e06c70', title: 'Sync error', detail: `${e.message} · ${this.retryText()}` }
       default:
@@ -296,7 +305,7 @@ export class GeneralTabComponent implements OnDestroy {
 
   canSyncNow(): boolean {
     const e = this.roam.view
-    return !!this.config.store.configRoam.enabled && e.running && !['syncing', 'idle', 'locked', 'waiting'].includes(e.status)
+    return !!this.config.store.configRoam.enabled && e.running && !['syncing', 'idle', 'locked', 'waiting', 'unencrypted'].includes(e.status)
   }
 
   doSyncNow(): void {
@@ -308,6 +317,7 @@ export class GeneralTabComponent implements OnDestroy {
     const e = this.roam.view
     if (!e.running) return 'local'
     if (e.status === 'locked') return 'locked'
+    if (e.status === 'unencrypted') return 'decide'
     if (e.cloudEncrypted === null) return 'checking'
     return e.cloudEncrypted ? 'encrypted' : 'plain'
   }
@@ -333,6 +343,24 @@ export class GeneralTabComponent implements OnDestroy {
     if (p.length < 6) return 'Passphrase must be at least 6 characters.'
     if (!/^[\x20-\x7E]+$/.test(p)) return 'Passphrase must contain only ASCII letters, digits, symbols or spaces.'
     return null
+  }
+
+  async doUnencrypted(action: 'accept' | 'reencrypt'): Promise<void> {
+    const question = action === 'accept'
+      ? 'Accept the unencrypted cloud config? Do this only if you removed encryption on another device; this device\'s passphrase is cleared.'
+      : 'Overwrite the cloud config with this device\'s settings, encrypted with this device\'s passphrase?'
+    if (!window.confirm(question)) return
+    this.busy = true
+    this.unencryptedResult = null
+    try {
+      if (action === 'accept') await this.roam.acceptUnencrypted()
+      else await this.roam.reencrypt()
+      this.unencryptedResult = null
+    } catch (e: any) {
+      this.unencryptedResult = { success: false, message: e?.message || String(e) }
+    } finally {
+      this.busy = false
+    }
   }
 
   async doEncryption(action: 'save' | 'clear' | 'unlock' | 'change' | 'remove' | 'encrypt'): Promise<void> {

@@ -122,7 +122,8 @@ The cloud holds one document, `roam-config.json`. Each device remembers the last
 ## Security
 
 - With a passphrase, the whole document is encrypted with AES-256-GCM using a key derived by PBKDF2-SHA256 (600,000 iterations, random salt stored in the document)
-- **Change Passphrase** and **Remove Encryption** rewrite the cloud document at once; other devices then ask for the new passphrase or continue unencrypted
+- **Change Passphrase** and **Remove Encryption** rewrite the cloud document at once; other devices then ask for the new passphrase, or, after a removal, ask you to **Accept** the unencrypted cloud
+- A device never takes a cloud config that turned from encrypted to plaintext on its own: without the passphrase, planting a plaintext document is the only way someone with write access to the storage could inject settings. Choose **Accept** if you removed encryption elsewhere, or **Re-encrypt** to overwrite it with this device's settings
 - The passphrase never leaves your device; it is stored in this device's Tabby config
 - Works alongside Tabby's vault encryption (secrets are encrypted twice)
 - Plugin settings (`configRoam`) never roam

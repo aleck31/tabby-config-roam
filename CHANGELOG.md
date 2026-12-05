@@ -4,6 +4,7 @@
 
 ### Changed
 
+- A cloud config that turns from encrypted to plaintext is no longer taken silently: choose **Accept** if you removed encryption on another device, or **Re-encrypt** to overwrite it with this device's settings
 - The log names this device when roaming starts and records device renames
 
 ### Fixed

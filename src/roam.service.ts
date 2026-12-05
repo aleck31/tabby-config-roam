@@ -217,6 +217,16 @@ export class RoamService {
     return this.lease.isLeader ? this.running().setEncryption(passphrase) : this.bus.send('encryption', passphrase)
   }
 
+  /** Takes a cloud config that is no longer encrypted, after the user confirms they removed encryption. */
+  acceptUnencrypted(): Promise<void> {
+    return this.lease.isLeader ? this.running().acceptUnencrypted() : this.bus.send('accept-unencrypted')
+  }
+
+  /** Overwrites a cloud config that is no longer encrypted with this device's settings, encrypted. */
+  reencrypt(): Promise<void> {
+    return this.lease.isLeader ? this.running().reencrypt() : this.bus.send('reencrypt')
+  }
+
   private running(): RoamEngine {
     if (!this.engine) throw new Error('Roaming is not running.')
     return this.engine
@@ -336,6 +346,8 @@ export class RoamService {
       case 'unlock': return this.unlock(request.arg ?? '')
       case 'encryption': return this.setEncryption(request.arg ?? '')
       case 'clear': return this.clearCloud()
+      case 'accept-unencrypted': return this.acceptUnencrypted()
+      case 'reencrypt': return this.reencrypt()
       default: throw new Error(`Unknown request ${request.action}`)
     }
   }

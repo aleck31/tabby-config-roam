@@ -4,7 +4,7 @@ import { roamedFields } from './categories'
 import { explode, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
-export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'waiting' | 'error'
+export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'waiting' | 'unencrypted' | 'error'
 
 interface Envelope {
   format: 'tabby-config-roam'
@@ -63,6 +63,9 @@ export class LockedError extends Error {}
 
 /** Roaming waits for something the user has to do in Tabby, such as unlocking the vault. */
 export class WaitingError extends Error {}
+
+/** The cloud config was encrypted when last agreed on and is plaintext now; only the user can tell removal from tampering. */
+export class UnencryptedError extends Error {}
 
 interface Remote extends CloudInfo {
   etag: string
@@ -207,6 +210,51 @@ export class RoamEngine {
     })
   }
 
+  /** The user removed encryption on another device: drop the passphrase here and roam the plaintext cloud. */
+  acceptUnencrypted(): Promise<void> {
+    return this.exclusive(async () => {
+      const saved = this.state.load()
+      if (saved) this.state.save({ ...saved, encrypted: false })
+      this.host.storePassphrase('')
+      this.host.log('Accepted the unencrypted cloud config; cleared this device\'s passphrase')
+      await this.sync()
+    })
+  }
+
+  /** Rejects a plaintext cloud: writes this device's roamed settings back, encrypted, as a new document. */
+  reencrypt(): Promise<void> {
+    return this.exclusive(async () => {
+      const passphrase = this.host.passphrase()
+      if (!passphrase) throw new Error('This device has no passphrase to encrypt with.')
+      const res = await this.store.get()
+      const fields = roamedFields(this.host.categories())
+      const localConfig = this.host.readLocal()
+      const local = explode(localConfig, fields, this.host.defaults())
+      const [platform, shared] = splitPlatform(local)
+      const data: Record<string, any> = {}
+      applyKeys(data, shared, fields, localConfig)
+      const slotData: Record<string, any> = {}
+      applyKeys(slotData, platform, fields, localConfig)
+      if (Object.keys(slotData).length) data[`@${this.host.platform}`] = slotData
+      const encryption = newEncryptionParams()
+      const docId = randomBytes(8).toString('hex')
+      let etag: string
+      try {
+        etag = await this.store.put(await this.seal(data, encryption, passphrase, docId), res.kind === 'ok' ? { ifMatch: res.etag } : { ifNoneMatch: '*' })
+      } catch (e) {
+        if (e instanceof PreconditionFailed) throw new Error('The cloud config changed meanwhile; try again.')
+        throw e
+      }
+      this.remote = { etag, id: docId, encryption, data, updatedBy: this.host.deviceName(), updatedAt: new Date().toISOString() }
+      this.state.save({ etag, base: hashAll(local), encrypted: true, docId })
+      this.cloudEncrypted = true
+      this.status = 'synced'
+      this.message = ''
+      this.lastFailure = ''
+      this.host.log('Re-encrypted the cloud config with this device\'s settings', 'success')
+    })
+  }
+
   /** Deletes the cloud document; the next reconcile treats this device as joining an empty cloud. */
   clearCloud(): Promise<void> {
     return this.exclusive(async () => {
@@ -236,7 +284,7 @@ export class RoamEngine {
       this.lastFailure = ''
       this.failures = 0
     } catch (e: any) {
-      this.status = e instanceof LockedError ? 'locked' : e instanceof WaitingError ? 'waiting' : isNetworkError(e) ? 'offline' : 'error'
+      this.status = e instanceof LockedError ? 'locked' : e instanceof WaitingError ? 'waiting' : e instanceof UnencryptedError ? 'unencrypted' : isNetworkError(e) ? 'offline' : 'error'
       if (this.status === 'offline' || this.status === 'error') this.failures++
       this.message = e?.message || String(e)
       const failure = `${this.status}: ${this.message}`
@@ -266,6 +314,10 @@ export class RoamEngine {
     this.remote = remote
     this.cloudEncrypted = remote ? !!remote.encryption : null
     this.lastChange = remote
+    // Without the passphrase, a plaintext document is the only thing a writer to the storage can plant.
+    if (remote && !remote.encryption && saved?.encrypted) {
+      throw new UnencryptedError(`The cloud config is no longer encrypted (last change by ${remote.updatedBy} at ${new Date(remote.updatedAt).toLocaleString()}). Accept it only if you removed encryption on another device.`)
+    }
     // The base only applies to the document it was agreed on; a re-created cloud is a fresh start, not a list of deletions.
     const sameDoc = !!remote && !!saved && saved.docId === remote.id
     const base = sameDoc ? saved!.base : null
@@ -316,7 +368,7 @@ export class RoamEngine {
       this.host.notify(`Config updated from ${remote.updatedBy}`)
     }
 
-    const encryption = this.targetEncryption(remote, saved)
+    const encryption = this.targetEncryption(remote)
     const uploads = [...new Set([...diffKeys(mergedHashes, remoteHashes), ...!remoteSlot ? localPlatform.keys() : []])]
     const toCloud = uploads.length
     if (!remote || toCloud || !sameEncryption(encryption, remote.encryption)) {
@@ -358,15 +410,9 @@ export class RoamEngine {
   }
 
   /** The cloud's encryption state wins, except that a passphrase set while roaming was off encrypts the next write. */
-  private targetEncryption(remote: Remote | null, saved: RoamState | null): EncryptionParams | null {
+  private targetEncryption(remote: Remote | null): EncryptionParams | null {
     if (remote?.encryption) return remote.encryption
-    const passphrase = this.host.passphrase()
-    if (!passphrase) return null
-    if (remote && saved?.encrypted) {
-      this.host.storePassphrase('')
-      this.host.log(`${remote.updatedBy} removed encryption; cleared this device's passphrase.`)
-      return null
-    }
+    if (!this.host.passphrase()) return null
     this.newParams ??= newEncryptionParams()
     return this.newParams
   }
