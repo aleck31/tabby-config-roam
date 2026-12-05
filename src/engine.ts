@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto'
 import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
 import { roamedFields } from './categories'
-import { explode, withEffective, stripDefaults, compareAs, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
+import { explode, withEffective, stripDefaults, compareAs, sharedGroupBase, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
 export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'waiting' | 'unencrypted' | 'error'
@@ -402,8 +402,9 @@ export class RoamEngine {
     }
     // The base only applies to the document it was agreed on; a re-created cloud is a fresh start, not a list of deletions.
     const sameDoc = !!remote && !!saved && saved.docId === remote.id
-    const base = sameDoc ? saved!.base : null
-    const keep = sameDoc ? exceptFields(saved!.base, fields) : {}
+    // 0.5.4 hashed groups whole; the cloud's copy first, so an edit made here before upgrading still counts as this device's.
+    const base = sameDoc ? sharedGroupBase(saved!.base, remote!.data, localConfig) : null
+    const keep = base ? exceptFields(base, fields) : {}
     const docId = remote ? remote.id : randomBytes(8).toString('hex')
     if (!sameDoc && agreed.size) {
       agreed = new Set()

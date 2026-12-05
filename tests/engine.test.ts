@@ -1,5 +1,6 @@
 import * as cryptoModule from '../src/crypto'
 import { RoamEngine, RoamState } from '../src/engine'
+import { hashValue } from '../src/keyspace'
 import { RoamStore, GetResult, PutCondition, PreconditionFailed } from '../src/adapters/adapter.interface'
 
 // Production iteration counts make each key derivation take ~0.5 s.
@@ -537,6 +538,62 @@ describe('RoamEngine', () => {
     expect(win2.config.terminal.profile).toBe('local:powershell')
     expect(win2.config.profiles ?? []).toEqual([])
     expect(win1.config.terminal.profile).toBe('local:custom:pwsh7:1')
+  })
+
+  it('uploads and applies nothing when a device only sets a local shell default on a shared group', async () => {
+    const store = new MemoryStore()
+    const a = new Device('A', store, { groups: [{ id: 'g1', name: 'Servers' }] })
+    const b = new Device('B', store, {}, 'win32')
+    await a.sync(); await b.sync(); await a.sync()
+    const [puts, writes, logs] = [store.puts, a.writes, a.logs.length]
+    // Tabby's group editor creates `defaults` on the first provider default saved for the group.
+    b.config.groups[0].defaults = { local: { type: 'local', options: { cwd: 'C:\\Users\\b' } } }
+    await b.sync(); await a.sync()
+    expect([store.puts, a.writes, a.logs.slice(logs)]).toEqual([puts, writes, []])
+  })
+
+  describe('after upgrading from 0.5.4, which hashed groups whole', () => {
+    const group = () => ({ id: 'g1', name: 'G', defaults: { ssh: { options: { port: 22 } }, local: { options: { cwd: '/x' } } } })
+    // Two devices whose saved bases hold the whole-group hash 0.5.4 saved.
+    async function upgraded() {
+      const store = new MemoryStore()
+      const a = new Device('A', store, { groups: [group()] }, 'win32')
+      const b = new Device('B', store, {}, 'win32')
+      await a.sync(); await b.sync(); await a.sync()
+      // 0.5.4 roamed the whole group, so the cloud and both devices held it, and both bases its whole hash.
+      for (const d of [a, b]) d.state!.base['groups#g1'] = hashValue(group())
+      b.config.groups[0].defaults.local = { options: { cwd: '/x' } }
+      const doc = store.doc()
+      doc.data.groups = [group()]
+      store.body = Buffer.from(JSON.stringify(doc)); store.etag = '"v054"'
+      return { store, a, b }
+    }
+
+    it('takes another device\'s group edit without reporting a conflict', async () => {
+      const { a, b } = await upgraded()
+      b.config.groups[0].name = 'G2'
+      await b.sync(); await a.sync()
+      expect(a.config.groups[0]).toEqual({ ...group(), name: 'G2' })
+      expect(a.logs.filter(l => l.includes('both changed'))).toEqual([])
+    })
+
+    it('keeps a group edit this device made before upgrading', async () => {
+      const { a, b } = await upgraded()
+      a.config.groups[0].defaults.ssh.options.port = 2222
+      await a.sync(); await b.sync()
+      expect([a.config.groups[0].defaults.ssh.options.port, b.config.groups[0].defaults.ssh.options.port]).toEqual([2222, 2222])
+    })
+
+    it('keeps a group edit made while Profiles was turned off', async () => {
+      const { a, b } = await upgraded()
+      a.categories = { ...a.categories, profiles: false }
+      await a.sync()
+      a.config.groups[0].defaults.ssh.options.port = 2222
+      await a.sync()
+      a.categories = { ...a.categories, profiles: true }
+      await a.sync(); await b.sync()
+      expect([a.config.groups[0].defaults.ssh.options.port, b.config.groups[0].defaults.ssh.options.port]).toEqual([2222, 2222])
+    })
   })
 
   it('keeps local shell and serial defaults, serial profiles and local layouts on each device; SSH layouts roam', async () => {

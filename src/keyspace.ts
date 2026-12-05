@@ -74,7 +74,24 @@ function isDeviceOnlyItem(f: string, item: any): boolean {
 function sharedItem(f: string, item: any): any {
   if (f !== 'groups' || !isPlainObject(item?.defaults) || !DEVICE_ONLY_GROUP_DEFAULTS.some(k => k in item.defaults)) return item
   const defaults = Object.fromEntries(Object.entries(item.defaults).filter(([k]) => !DEVICE_ONLY_GROUP_DEFAULTS.includes(k)))
-  return { ...item, defaults }
+  if (Object.keys(defaults).length) return { ...item, defaults }
+  // Tabby creates `defaults` on the first provider default saved; a group with only device-only ones reads as one without.
+  const rest = { ...item }
+  delete rest.defaults
+  return rest
+}
+
+/** `base` with hashes an older version took over whole groups rewritten to the shared part, when they match `sources`' copy. */
+export function sharedGroupBase(base: HashMap, ...sources: Record<string, any>[]): HashMap {
+  const out = { ...base }
+  for (const src of sources) {
+    for (const g of Array.isArray(src?.groups) ? src.groups : []) {
+      const key = `groups#${g?.id}`
+      const shared = sharedItem('groups', g)
+      if (shared !== g && out[key] === hashValue(g)) out[key] = hashValue(shared)
+    }
+  }
+  return out
 }
 
 /** `item` from the cloud or a merge, with the device-only parts `own` (this target's copy) holds put back. */
