@@ -55,16 +55,21 @@ export function sharedIds(list: unknown): string[][] {
   return [...byId.values()].filter(names => names.length > 1)
 }
 
-export function explode(config: Record<string, any>, fields: string[]): KeyMap {
+/**
+ * Values equal to Tabby's defaults are left out: Tabby itself deletes them from the config and writes them back
+ * whenever they are read, so their presence says nothing about what the user chose.
+ */
+export function explode(config: Record<string, any>, fields: string[], defaults: Record<string, any> = {}): KeyMap {
   const out: KeyMap = new Map()
+  const isDefault = (v: unknown, d: unknown): boolean => d !== undefined && hashValue(v) === hashValue(d)
   for (const f of fields) {
     const v = config[f]
-    if (v === undefined || isEmptyContainer(v)) continue
+    if (v === undefined || isEmptyContainer(v) || isDefault(v, defaults[f])) continue
     if (!ATOMIC_FIELDS.includes(f) && isIdArray(v)) {
       itemKeys(v).forEach((key, i) => out.set(`${f}#${key}`, v[i]))
     } else if (!ATOMIC_FIELDS.includes(f) && isPlainObject(v) && Object.keys(v).length) {
       for (const [k, sub] of Object.entries(v)) {
-        if (sub !== undefined) out.set(`${f}.${k}`, sub)
+        if (sub !== undefined && !isDefault(sub, defaults[f]?.[k])) out.set(`${f}.${k}`, sub)
       }
     } else {
       out.set(f, v)

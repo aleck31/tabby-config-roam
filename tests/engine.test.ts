@@ -62,6 +62,7 @@ class Device {
   passphrase = ''
   categories: Record<string, boolean> = { profiles: true, vault: true, appearance: true, ssh: true, app: true }
   writes = 0
+  defaults: Record<string, any> = {}
   logs: string[] = []
   writable = true
   /** Mimics Tabby rewriting the config after a save, e.g. re-creating `profiles: []`. */
@@ -81,6 +82,7 @@ class Device {
       categories: () => this.categories,
       passphrase: () => this.passphrase,
       storePassphrase: p => { this.passphrase = p },
+      defaults: () => this.defaults,
       localWritable: () => this.writable,
       log: m => { this.logs.push(m) },
       notify: () => undefined,
@@ -362,6 +364,21 @@ describe('RoamEngine', () => {
     await a.sync()
     const warnings = a.logs.filter(l => l.includes('share one id'))
     expect(warnings).toEqual([expect.stringContaining('“wwn-sg(arm)” and “wwn-sg(me)”')])
+  })
+
+  it('ignores values equal to Tabby defaults appearing and disappearing', async () => {
+    const store = new MemoryStore()
+    const win = new Device('win', store, { hotkeys: { copy: ['Ctrl-Shift-C'], 'debug-save-state': ['Ctrl-Shift-Alt-1'] } }, 'win32')
+    win.defaults = { hotkeys: { 'debug-save-state': ['Ctrl-Shift-Alt-1'] } }
+    await win.sync()
+    const puts = store.puts
+    // Tabby drops default values on cleanup and writes them back when they are read.
+    delete win.config.hotkeys['debug-save-state']
+    await win.sync()
+    win.config.hotkeys['debug-save-state'] = ['Ctrl-Shift-Alt-1']
+    await win.sync()
+    expect(store.puts).toBe(puts)
+    expect(store.doc().data['@win32'].hotkeys).toEqual({ copy: ['Ctrl-Shift-C'] })
   })
 
   it('re-seeds an emptied cloud instead of deleting local settings', async () => {

@@ -46,6 +46,8 @@ export interface EngineHost {
   categories(): Record<string, boolean>
   passphrase(): string
   storePassphrase(passphrase: string): void
+  /** Tabby's defaults on this platform; values equal to them count as not set. */
+  defaults(): Record<string, any>
   /** False while Tabby cannot save its config without prompting, e.g. an encrypted config with the vault locked. */
   localWritable(): boolean
   log(message: string, level?: 'info' | 'success' | 'error'): void
@@ -250,8 +252,9 @@ export class RoamEngine {
   private async pass(): Promise<boolean> {
     if (!this.host.localWritable()) throw new WaitingError('Tabby\'s vault is locked, and your config file is encrypted with it. Roaming resumes once you unlock the vault.')
     let fields = roamedFields(this.host.categories())
+    const defaults = this.host.defaults()
     const localConfig = this.host.readLocal()
-    let local: KeyMap = explode(localConfig, fields)
+    let local: KeyMap = explode(localConfig, fields, defaults)
     let localHashes = hashAll(local)
     this.warnSharedIds(localConfig, fields)
     const saved = this.state.load()
@@ -277,7 +280,7 @@ export class RoamEngine {
     this.vaultHeld = held
     if (held) {
       fields = fields.filter(f => f !== 'vault')
-      local = explode(localConfig, fields)
+      local = explode(localConfig, fields, defaults)
       localHashes = hashAll(local)
     }
 
@@ -287,8 +290,8 @@ export class RoamEngine {
     const remoteSlot: Record<string, any> | undefined = remoteData[slot]
     const localPlatform = splitPlatform(local)[0]
     const remoteKeys = new Map([
-      ...splitPlatform(explode(remoteData, fields))[1],
-      ...remoteSlot ? splitPlatform(explode(remoteSlot, fields))[0] : localPlatform,
+      ...splitPlatform(explode(remoteData, fields, defaults))[1],
+      ...remoteSlot ? splitPlatform(explode(remoteSlot, fields, defaults))[0] : localPlatform,
     ])
     const remoteHashes = hashAll(remoteKeys)
     const { merged, conflicts } = merge3(base, local, remoteKeys)
@@ -303,7 +306,7 @@ export class RoamEngine {
     if (toLocal && remote) {
       // Edits made while the cloud was being read would be overwritten: merge again with them.
       const fresh = this.host.readLocal()
-      if (diffCount(hashAll(explode(fresh, fields)), localHashes)) return true
+      if (diffCount(hashAll(explode(fresh, fields, defaults)), localHashes)) return true
       const next = { ...fresh }
       applyKeys(next, merged, fields, remoteData, remoteSlot ?? {}, fresh)
       await this.host.writeLocal(next)

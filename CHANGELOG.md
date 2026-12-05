@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Settings left at Tabby's defaults (such as the built-in debug hotkeys) no longer upload again after every restart; only values you changed roam
+
 ## v0.5.1 — 2026-12-05
 
 ### Added

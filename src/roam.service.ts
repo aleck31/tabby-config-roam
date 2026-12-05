@@ -242,6 +242,7 @@ export class RoamService {
         this.roam.encryptionPassphrase = p
         this.config.save()
       },
+      defaults: () => this.config.getDefaults(),
       localWritable: () => !this.configEncrypted() || this.vault.isOpen(),
       log: (m, l) => this.log(m, l),
       notify: m => this.notifications.info(m),
