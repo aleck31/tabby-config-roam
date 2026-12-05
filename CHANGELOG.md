@@ -6,7 +6,7 @@
 
 ### Fixed
 
-- SSH profiles changed on a device running 0.5.3 reached the other devices without their type once Tabby's SSH default settings had been saved, so those devices showed them as "Unknown" and could not open or edit them; the type now roams, and devices running 0.5.4 get it back from any device that still has it
+- Once Tabby's SSH default settings had been saved, devices running 0.5.3 dropped the type of SSH profiles they received or changed, so those profiles showed as "Unknown" and could not be opened or edited; the type is now kept, and devices running 0.5.4 get it back from the cloud or from any device that still has it
 
 ## v0.5.3 — 2026-12-05
 
