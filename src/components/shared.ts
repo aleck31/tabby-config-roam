@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core'
 import { ConfigService } from 'tabby-core'
 
-export type Result = { success: boolean; message: string } | null
+export type Result = { success: boolean; message: string; warning?: boolean } | null
 
 /** Theme-neutral contrast: Tabby themes draw inputs almost in the page colour. */
 export const FORM_STYLES = `

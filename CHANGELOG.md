@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Importing settings whose AWS profile is not on this device says so and leaves roaming off until you pick one
 - Settings left at Tabby's defaults (such as the built-in debug hotkeys) no longer upload again after every restart; only values you changed roam
 
 ## v0.5.1 — 2026-12-05

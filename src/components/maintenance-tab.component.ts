@@ -1,6 +1,7 @@
 import { Component } from '@angular/core'
 import { ConfigService, HostAppService, PlatformService } from 'tabby-core'
 import { RoamService } from '../roam.service'
+import { listProfiles } from '../aws-profiles'
 import { FORM_STYLES, Result, SettingsUi, compareVersions } from './shared'
 
 declare const PLUGIN_VERSION: string
@@ -34,7 +35,7 @@ declare const PLUGIN_VERSION: string
       <div class="form-group d-flex align-items-center" style="gap: 0.5rem;">
         <button class="btn btn-primary" (click)="doExport()">Export Config</button>
         <button class="btn btn-warning" (click)="doImport()">Import Config</button>
-        <span *ngIf="importResult" [class.text-success]="importResult.success" [class.text-danger]="!importResult.success">{{ importResult.message }}</span>
+        <span *ngIf="importResult" [class.text-success]="importResult.success && !importResult.warning" [class.text-warning]="importResult.warning" [class.text-danger]="!importResult.success">{{ importResult.message }}</span>
       </div>
 
       <hr>
@@ -140,10 +141,16 @@ export class MaintenanceTabComponent {
           if ((imported.adapter ?? 's3') === 's3' && imported.s3?.endpoint) target.adapter = 's3-compatible'
           if (imported.s3 && typeof imported.s3 === 'object') Object.assign(target.s3, imported.s3)
           if (imported.categories && typeof imported.categories === 'object') Object.assign(target.categories, imported.categories)
+          // A profile name means nothing where it does not exist; roaming waits until one is picked here.
+          const s3 = target.s3
+          const missing = target.adapter === 's3' && s3.auth === 'profile' && s3.profile && !listProfiles().some(p => p.name === s3.profile) ? s3.profile : null
+          if (missing) target.enabled = false
           await this.config.save()
           if (target.enabled) this.roam.start()
           else this.roam.stop()
-          this.importResult = { success: true, message: target.enabled ? 'Imported. Roaming started.' : 'Imported.' }
+          this.importResult = missing
+            ? { success: true, warning: true, message: `Imported. Profile “${missing}” isn't on this device: pick one in General, Apply, then enable roaming.` }
+            : { success: true, message: target.enabled ? 'Imported. Roaming started.' : 'Imported.' }
         } catch (e: any) {
           this.importResult = { success: false, message: e.message || 'Failed to import' }
         }
