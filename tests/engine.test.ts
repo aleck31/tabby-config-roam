@@ -584,6 +584,36 @@ describe('RoamEngine', () => {
     expect(store.puts).toBe(puts)
   })
 
+  it('leaves an unchanged cloud profile as the cloud has it, even where this device reads a value as its default', async () => {
+    const store = new MemoryStore()
+    const ssh = (port: number) => () => ({ id: '', type: '', name: '', group: '', icon: '', options: { port } })
+    const a = new Device('A', store, { profiles: [{ id: 'p1', type: 'ssh', name: 'prod', options: { host: 'h' } }, { id: 'p2', type: 'ssh', name: 'dev', options: { host: 'd' } }] })
+    const b = new Device('B', store, {})
+    // On B's Tabby version the default port is 2200, so B's explicit port 22 equals A's default.
+    a.profileDefaults = ssh(22); b.profileDefaults = ssh(2200)
+    await a.sync(); await b.sync(); await a.sync()
+    b.config.profiles[0].options.port = 22
+    await b.sync(); await a.sync()
+    a.config.profiles[1].name = 'dev-renamed'
+    await a.sync(); await b.sync()
+    expect(b.config.profiles[0].options).toEqual({ host: 'h', port: 22 })
+    expect(store.doc().data.profiles[0].options.port).toBe(22)
+  })
+
+  it('reads a profile an older version uploaded with Tabby\'s fills as unchanged', async () => {
+    const store = new MemoryStore()
+    const defaults = () => ({ id: '', type: '', name: '', group: '', icon: '', options: { port: 22, privateKeys: [], scripts: [] } })
+    const seed = new Device('old', store, { profiles: [{ id: 'p1', type: 'ssh', name: 'prod', options: { host: 'h', port: 22, privateKeys: [], scripts: [] }, group: '', icon: '' }] })
+    await seed.sync()
+    const a = new Device('A', store, { profiles: [{ id: 'p1', type: 'ssh', name: 'prod', options: { host: 'h' } }] })
+    a.profileDefaults = defaults
+    await a.sync()
+    const puts = store.puts
+    const writes = a.writes
+    await a.sync(); await a.sync()
+    expect([store.puts, a.writes]).toEqual([puts, writes])
+  })
+
   it('never roams the plugin blacklist, which could disable this plugin everywhere', async () => {
     const store = new MemoryStore()
     const a = new Device('A', store, { enableWelcomeTab: false, pluginBlacklist: ['tabby-config-roam'] })
@@ -662,6 +692,20 @@ describe('RoamEngine', () => {
       ui(win, 'rightClick', 'clipboard')
       await rounds(win, mac)
       expect(eff(mac, 'rightClick')).toBe('clipboard')
+    })
+
+    it('forgets what it agreed on when the cloud is re-created, so its untouched defaults do not override a choice', async () => {
+      const store = new MemoryStore()
+      const mac = dev('mac', store, 'darwin')
+      const win = dev('win', store, 'win32')
+      await rounds(mac, win)
+      // Agree on rightClick, then Windows goes back to its own default (Tabby then stores nothing).
+      ui(win, 'rightClick', 'paste'); await rounds(win, mac)
+      ui(win, 'rightClick', 'clipboard'); await rounds(win, mac)
+      await mac.engine.clearCloud()
+      ui(mac, 'rightClick', 'paste')
+      await win.sync(); await rounds(mac, win)
+      expect([eff(mac, 'rightClick'), eff(win, 'rightClick')]).toEqual(['paste', 'paste'])
     })
 
     it('leaves untouched settings at each OS\'s default, and a joining device keeps its explicit choice', async () => {
