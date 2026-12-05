@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Connecting to a profile or opening the profile selector no longer uploads the defaults Tabby fills into the stored profile, which could undo another device's edit to that profile or pin one Tabby version's SSH algorithm lists on every device
 - Disabled plugins no longer roam: disabling a plugin, including Config Roam itself, on one device no longer disables it on every device
 - A device no longer deletes another device's setting from the cloud when that value happens to be its own default, for example after Tabby changed a default between versions
 - Changing a terminal setting on one OS no longer resets right click, paste on middle-click or copy on select on another OS (for example, turning on middle-click paste on Windows switched the Mac's right click back to the context menu); these settings now roam their actual value; update every device, since a device on an older version can still reset them

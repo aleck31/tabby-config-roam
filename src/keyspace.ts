@@ -76,6 +76,20 @@ export function osDependentKeys(platformDefaults: Record<string, any>[]): Set<st
   return keys
 }
 
+/** `value` as Tabby's own cleanup stores it: leaves equal to `defaults` dropped, objects left empty by that omitted. */
+export function stripDefaults(value: unknown, defaults: unknown): unknown {
+  if (!isPlainObject(value) || !isPlainObject(defaults)) return value
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value)) {
+    const d = defaults[k]
+    if (v === undefined || (d !== undefined && hashValue(v) === hashValue(d))) continue
+    const stripped = stripDefaults(v, d)
+    if (isPlainObject(d) && isEmptyContainer(stripped)) continue
+    out[k] = stripped
+  }
+  return out
+}
+
 /** This device's own config with each `keep` key it leaves out filled in from Tabby's default here. */
 export function withEffective(config: Record<string, any>, defaults: Record<string, any>, keep: ReadonlySet<string>): Record<string, any> {
   const out = { ...config }

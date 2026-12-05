@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto'
 import { RoamStore, PreconditionFailed } from './adapters/adapter.interface'
 import { roamedFields } from './categories'
-import { explode, withEffective, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
+import { explode, withEffective, stripDefaults, applyKeys, hashAll, hashValue, merge3, diffCount, diffKeys, describeKey, splitPlatform, sharedIds, HashMap, KeyMap } from './keyspace'
 import { EncryptionParams, newEncryptionParams, deriveKey, encryptData, decryptData } from './crypto'
 
 export type RoamStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'locked' | 'waiting' | 'unencrypted' | 'error'
@@ -50,6 +50,8 @@ export interface EngineHost {
   defaults(): Record<string, any>
   /** Keys whose Tabby default differs by OS; they roam with the value in effect instead of counting as not set. */
   osDependentKeys(): ReadonlySet<string>
+  /** Tabby's defaults for one profile (base, provider, global and group defaults merged), as its own cleanup uses them. */
+  profileDefaults(profile: Record<string, any>): Record<string, any>
   /** False while Tabby cannot save its config without prompting, e.g. an encrypted config with the vault locked. */
   localWritable(): boolean
   log(message: string, level?: 'info' | 'success' | 'error'): void
@@ -65,13 +67,13 @@ function agreedKeys(osDependent: ReadonlySet<string>, base: HashMap | undefined)
 }
 
 /**
- * The keys to write back to the cloud: the merge result, plus cloud keys this device reads as its own default.
- * Those may mean something else on another OS or Tabby version, so a push leaves them as they are.
+ * The keys to write back to the cloud: what the merge changed, over the cloud's own values. A key this device reads as
+ * its own default, or a profile it reads without Tabby's defaults, may mean something else elsewhere; a push leaves it as is.
  */
 function cloudKeys(raw: KeyMap, seen: KeyMap, merged: KeyMap): KeyMap {
   const out = new Map(raw)
   for (const k of seen.keys()) if (!merged.has(k)) out.delete(k)
-  for (const [k, v] of merged) out.set(k, v)
+  for (const [k, v] of merged) if (!raw.has(k) || hashValue(v) !== hashValue(seen.get(k))) out.set(k, v)
   return out
 }
 
@@ -252,7 +254,7 @@ export class RoamEngine {
       const localConfig = this.host.readLocal()
       const defaults = this.host.defaults()
       const osDependent = this.host.osDependentKeys()
-      const local = explode(withEffective(localConfig, defaults, agreedKeys(osDependent, this.state.load()?.base)), fields, defaults, osDependent)
+      const local = explode(withEffective(this.cleanProfiles(localConfig), defaults, agreedKeys(osDependent, this.state.load()?.base)), fields, defaults, osDependent)
       const [platform, shared] = splitPlatform(local)
       const data: Record<string, any> = {}
       applyKeys(data, shared, fields, localConfig)
@@ -327,7 +329,7 @@ export class RoamEngine {
     const osDependent = this.host.osDependentKeys()
     const saved = this.state.load()
     let agreed = agreedKeys(osDependent, saved?.base)
-    const explodeLocal = (c: Record<string, any>): KeyMap => explode(withEffective(c, defaults, agreed), fields, defaults, osDependent)
+    const explodeLocal = (c: Record<string, any>): KeyMap => explode(withEffective(this.cleanProfiles(c), defaults, agreed), fields, defaults, osDependent)
     const localConfig = this.host.readLocal()
     let local: KeyMap = explodeLocal(localConfig)
     let localHashes = hashAll(local)
@@ -372,8 +374,8 @@ export class RoamEngine {
     const remoteData = remote?.data ?? {}
     const remoteSlot: Record<string, any> | undefined = remoteData[slot]
     const localPlatform = splitPlatform(local)[0]
-    const remoteShared = splitPlatform(explode(remoteData, fields, defaults, osDependent))[1]
-    const remotePlatform = remoteSlot ? splitPlatform(explode(remoteSlot, fields, defaults, osDependent))[0] : localPlatform
+    const remoteShared = splitPlatform(explode(this.cleanProfiles(remoteData), fields, defaults, osDependent))[1]
+    const remotePlatform = remoteSlot ? splitPlatform(explode(this.cleanProfiles(remoteSlot), fields, defaults, osDependent))[0] : localPlatform
     const remoteKeys = new Map([...remoteShared, ...remotePlatform])
     const remoteHashes = hashAll(remoteKeys)
     const { merged, conflicts } = merge3(base, local, remoteKeys)
@@ -428,6 +430,12 @@ export class RoamEngine {
     }
     this.pending = 0
     return false
+  }
+
+  /** Tabby writes defaults into stored profiles when it reads them (connecting, the profile selector); those are not edits. */
+  private cleanProfiles(config: Record<string, any>): Record<string, any> {
+    if (!Array.isArray(config.profiles)) return config
+    return { ...config, profiles: config.profiles.map(p => stripDefaults(p, this.host.profileDefaults(p))) }
   }
 
   /** Tabby may mix up items that share an id; say so once so the user can re-create one. */

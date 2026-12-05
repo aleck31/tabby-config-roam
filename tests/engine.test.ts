@@ -64,6 +64,7 @@ class Device {
   writes = 0
   defaults: Record<string, any> = {}
   osDependent: Set<string> = new Set()
+  profileDefaults: (p: Record<string, any>) => Record<string, any> = () => ({})
   logs: string[] = []
   writable = true
   /** Mimics Tabby rewriting the config after a save, e.g. re-creating `profiles: []`. */
@@ -85,6 +86,7 @@ class Device {
       storePassphrase: p => { this.passphrase = p },
       defaults: () => this.defaults,
       osDependentKeys: () => this.osDependent,
+      profileDefaults: p => this.profileDefaults(p),
       localWritable: () => this.writable,
       log: m => { this.logs.push(m) },
       notify: () => undefined,
@@ -446,6 +448,33 @@ describe('RoamEngine', () => {
     expect(b.engine.status).toBe('locked')
     await b.engine.unlock('second pass')
     expect(b.engine.status).toBe('synced')
+  })
+
+  it('ignores the defaults Tabby writes into a stored profile, so another device\'s edit to it survives', async () => {
+    const store = new MemoryStore()
+    // ProfilesService.getProfileDefaults for an SSH profile, reduced; the KEX list differs between Tabby versions.
+    const sshDefaults = (kex: string[]) => ({
+      id: '', type: '', name: '', group: '', icon: '', options: { port: 22, algorithms: { kex }, privateKeys: [], forwardedPorts: [], scripts: [], input: {} },
+    })
+    const prod = { id: 'p1', type: 'ssh', name: 'prod', options: { host: '10.0.0.1' } }
+    const a = new Device('A', store, { profiles: [clone(prod)] })
+    const b = new Device('B', store, { profiles: [clone(prod)] })
+    a.profileDefaults = () => sshDefaults(['curve25519-sha256', 'mlkem768x25519-sha256'])
+    b.profileDefaults = () => sshDefaults(['curve25519-sha256'])
+    await a.sync(); await b.sync(); await a.sync()
+    const puts = store.puts
+
+    // B edits the port; before B pushes, A connects, and Tabby fills its defaults into the stored profile.
+    b.config.profiles[0].options.port = 2222
+    Object.assign(a.config.profiles[0].options, { algorithms: { kex: ['curve25519-sha256', 'mlkem768x25519-sha256'] }, privateKeys: [], forwardedPorts: [], scripts: [], input: {} })
+    a.config.profiles[0].group = ''
+    await a.sync()
+    expect(store.puts).toBe(puts)
+    await b.sync(); await a.sync()
+
+    expect(a.config.profiles[0].options.port).toBe(2222)
+    expect(b.config.profiles[0].options).toEqual({ host: '10.0.0.1', port: 2222 })
+    expect(store.doc().data.profiles[0].options.algorithms).toBeUndefined()
   })
 
   it('never roams the plugin blacklist, which could disable this plugin everywhere', async () => {

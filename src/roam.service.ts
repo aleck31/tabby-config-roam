@@ -1,5 +1,5 @@
 import { Inject, Injectable, NgZone } from '@angular/core'
-import { ConfigProvider, ConfigService, NotificationsService, VaultService } from 'tabby-core'
+import { ConfigProvider, ConfigService, NotificationsService, ProfilesService, VaultService, configMerge } from 'tabby-core'
 import { debounceTime } from 'rxjs/operators'
 import * as os from 'os'
 import { randomBytes } from 'crypto'
@@ -91,6 +91,7 @@ export class RoamService {
     private vault: VaultService,
     zone: NgZone,
     @Inject(ConfigProvider) private configProviders: ConfigProvider[],
+    private profiles: ProfilesService,
   ) {
     const newId = (): string => randomBytes(6).toString('hex')
     this.bus = new WindowBus(localStorage, newId)
@@ -258,6 +259,7 @@ export class RoamService {
       },
       defaults: () => this.config.getDefaults(),
       osDependentKeys: () => osDependent,
+      profileDefaults: p => this.profiles.getProfileDefaults(p as any).reduce(configMerge, {}),
       localWritable: () => !this.configEncrypted() || this.vault.isOpen(),
       log: (m, l) => this.log(m, l),
       notify: m => this.notifications.info(m),
