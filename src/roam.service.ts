@@ -11,6 +11,8 @@ import { RoamEngine, RoamStatus, CloudInfo, describeCloudDocument } from './engi
 import { LocalStorageState } from './state'
 import { LeaderLease, WindowBus, WindowRequest, BEAT_MS, VIEW_KEY } from './windows'
 
+declare const PLUGIN_VERSION: string
+
 export interface LogEntry {
   /** ISO timestamp */
   time: string
@@ -222,7 +224,7 @@ export class RoamService {
     })
     this.timer = setInterval(() => this.engine?.reconcile(), this.intervalSeconds() * 1000)
     window.addEventListener('focus', this.onFocus)
-    if (!wasRunning) this.log(`Roaming started; checking the cloud every ${this.intervalSeconds()} s`)
+    if (!wasRunning) this.log(`Roaming started (v${PLUGIN_VERSION}); checking the cloud every ${this.intervalSeconds()} s`)
     this.engine.reconcile()
   }
 
