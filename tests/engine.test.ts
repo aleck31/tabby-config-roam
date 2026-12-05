@@ -448,6 +448,16 @@ describe('RoamEngine', () => {
     expect(b.engine.status).toBe('synced')
   })
 
+  it('never roams the plugin blacklist, which could disable this plugin everywhere', async () => {
+    const store = new MemoryStore()
+    const a = new Device('A', store, { enableWelcomeTab: false, pluginBlacklist: ['tabby-config-roam'] })
+    const b = new Device('B', store, { pluginBlacklist: ['tabby-serial'] })
+    await a.sync(); await b.sync(); await a.sync()
+    expect(b.config.pluginBlacklist).toEqual(['tabby-serial'])
+    expect(b.config.enableWelcomeTab).toBe(false)
+    expect(store.doc().data.pluginBlacklist).toBeUndefined()
+  })
+
   it('keeps a cloud value that this device only reads as its own default, as with a default changed between Tabby versions', async () => {
     const store = new MemoryStore()
     // Same OS, two Tabby versions: the newer one changed the cursor and scroll-up defaults.

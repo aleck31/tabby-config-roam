@@ -21,9 +21,9 @@ Roam your [Tabby](https://github.com/Eugeny/tabby) config across devices via clo
 | **Vault** | Private keys, saved passwords (Tabby's encrypted vault blob) |
 | **Appearance** | Theme, font, hotkeys, accessibility, language |
 | **SSH** | Known hosts |
-| **App** | Update settings, welcome tab, plugin/command/provider lists, tray behavior |
+| **App** | Update settings, welcome tab, command/provider lists, tray behavior |
 
-A category turned off on a device stays local there: it is neither taken from nor sent to the cloud, and other devices keep roaming it. Electron flags, hacks and this plugin's own settings never roam.
+A category turned off on a device stays local there: it is neither taken from nor sent to the cloud, and other devices keep roaming it. Electron flags, hacks, disabled plugins and this plugin's own settings never roam; plugins are installed per device.
 
 **Vault** roams as Tabby's encrypted vault, so every device needs the same vault master passphrase. It is unavailable while Tabby's **Encrypt config file** option is on, and a device that already has its own, different vault keeps it instead of taking the cloud one.
 

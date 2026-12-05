@@ -26,7 +26,7 @@ import { FORM_STYLES, SettingsUi } from './shared'
       <div *ngIf="!roam.configEncrypted()" class="p-2 mb-2" style="border-radius: 5px; background: rgba(127,127,127,0.12);">
         <small>Tip: with Vault roaming, add SSH private keys with <strong>Add a private key → Vault</strong> so one entry works on every device; key files on disk have different paths on each machine.</small>
       </div>
-      <small class="text-muted">Never roamed: Electron flags, hacks, the “Encrypt config file” setting and this plugin's own settings.</small>
+      <small class="text-muted">Never roamed: Electron flags, hacks, disabled plugins, the “Encrypt config file” setting and this plugin's own settings.</small>
   `,
   styles: [FORM_STYLES],
 })

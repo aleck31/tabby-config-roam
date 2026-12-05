@@ -33,13 +33,13 @@ export const SYNC_CATEGORIES: SyncCategory[] = [
   {
     id: 'app',
     name: 'App',
-    label: 'Updates, welcome tab, plugin and provider lists',
-    fields: ['recoverTabs', 'enableAnalytics', 'enableWelcomeTab', 'enableAutomaticUpdates', 'hideTray', 'enableExperimentalFeatures', 'pluginBlacklist', 'commandBlacklist', 'providerBlacklist'],
+    label: 'Updates, welcome tab, command and provider lists',
+    fields: ['recoverTabs', 'enableAnalytics', 'enableWelcomeTab', 'enableAutomaticUpdates', 'hideTray', 'enableExperimentalFeatures', 'commandBlacklist', 'providerBlacklist'],
   },
 ]
 
-/** Machine-specific or plugin-internal fields; never read from nor written to the cloud. */
-export const DEVICE_ONLY_FIELDS = ['version', 'configSync', 'configRoam', 'electronFlags', 'hacks', 'encrypted']
+/** Machine-specific or plugin-internal fields; never read from nor written to the cloud. Plugins are installed per device, and a roamed blacklist could disable this plugin everywhere. */
+export const DEVICE_ONLY_FIELDS = ['version', 'configSync', 'configRoam', 'electronFlags', 'hacks', 'encrypted', 'pluginBlacklist']
 
 /** Shared fields roamed by a device with the given category switches. */
 export function roamedFields(enabled: Record<string, boolean>): string[] {
