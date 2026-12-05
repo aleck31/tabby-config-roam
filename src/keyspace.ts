@@ -41,6 +41,26 @@ function listKeys(path: string, list: unknown): string[] {
   return isIdArray(list) ? itemKeys(list) : []
 }
 
+/** `list` with `own`'s device-only items back right after the item that preceded them in `own`. */
+function keepPlaces(f: string, list: unknown[], own: unknown): unknown[] {
+  if (!Array.isArray(own)) return list
+  const ownKeys = listKeys(f, own)
+  const pinned = new Set(ownKeys.filter((_, i) => isDeviceOnlyItem(f, own[i])))
+  if (!pinned.size) return list
+  const listed = listKeys(f, list)
+  const out = list.filter((_, i) => !pinned.has(listed[i]))
+  const outKeys = listed.filter(key => !pinned.has(key))
+  let at = 0
+  ownKeys.forEach((key, i) => {
+    if (pinned.has(key)) {
+      out.splice(at, 0, own[i]); outKeys.splice(at, 0, key); at++
+    } else if (outKeys.includes(key)) {
+      at = outKeys.indexOf(key) + 1
+    }
+  })
+  return out
+}
+
 /** `items` in the order the `sources` list them, then any others. */
 function ordered(path: string, items: Map<string, unknown>, sources: unknown[]): unknown[] {
   const order = new Set<string>()
@@ -223,7 +243,7 @@ export function applyKeys(target: Record<string, any>, merged: KeyMap, fields: s
     // This target's device-only items (its serial profiles, local layouts) stay where they are.
     for (const [key, item] of own) if (isDeviceOnlyItem(f, item) && !items.has(key)) items.set(key, item)
     if (items.size) {
-      target[f] = ordered(f, items, orderFrom.map(src => src[f]))
+      target[f] = keepPlaces(f, ordered(f, items, orderFrom.map(src => src[f])), target[f])
     } else if (subs.length) {
       // `knownHosts#h:22:ssh-ed25519` and the like gather back into their list.
       const lists = new Map<string, Map<string, unknown>>()

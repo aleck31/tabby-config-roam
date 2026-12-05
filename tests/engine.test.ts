@@ -540,6 +540,26 @@ describe('RoamEngine', () => {
     expect(win1.config.terminal.profile).toBe('local:custom:pwsh7:1')
   })
 
+  it('keeps device-only profiles where they stood in the list after applying a cloud change', async () => {
+    const store = new MemoryStore()
+    const serial = { id: 'serial:custom:board', type: 'serial', name: 'board', options: { port: 'COM3' } }
+    const a = new Device('A', store, { profiles: [{ id: 's1', type: 'ssh', name: 'one' }, { id: 's2', type: 'ssh', name: 'two' }] }, 'win32')
+    const b = new Device('B', store, { profiles: [{ id: 's1', type: 'ssh', name: 'one' }, serial, { id: 's2', type: 'ssh', name: 'two' }] }, 'win32')
+    await a.sync(); await b.sync(); await a.sync()
+    a.config.profiles[0].name = 'one-renamed'
+    await a.sync(); await b.sync()
+    expect(b.config.profiles.map((p: any) => p.name)).toEqual(['one-renamed', 'board', 'two'])
+  })
+
+  it('says in the log when another device\'s edit brings back a profile this device removed', async () => {
+    const { a, b } = await converged()
+    b.config.profiles = b.config.profiles.map((p: any) => p.id === 'p2' ? { ...p, name: 'dev-edited' } : p)
+    a.config.profiles = a.config.profiles.filter((p: any) => p.id !== 'p2')
+    await b.sync(); await a.sync()
+    expect(a.config.profiles.map((p: any) => p.id)).toEqual(['p1', 'p2'])
+    expect(a.logs).toContainEqual(expect.stringContaining('which this device had removed; restored here'))
+  })
+
   it('uploads and applies nothing when a device only sets a local shell default on a shared group', async () => {
     const store = new MemoryStore()
     const a = new Device('A', store, { groups: [{ id: 'g1', name: 'Servers' }] })
@@ -615,7 +635,7 @@ describe('RoamEngine', () => {
     }, 'win32')
     await a.sync(); await b.sync(); await a.sync()
 
-    expect(b.config.profiles.map((p: any) => p.name)).toEqual(['prod', 'ops', 'router'])
+    expect(b.config.profiles.map((p: any) => p.name)).toEqual(['router', 'prod', 'ops'])
     expect(b.config.groups).toEqual([{ id: 'g1', name: 'Servers', defaults: { ssh: { options: { port: 2222 } } } }])
     expect(b.config.profileDefaults).toEqual({ ssh: { options: { x11: true } }, local: { options: { cwd: 'C:\\Users\\b' } } })
     const cloud = JSON.stringify(store.doc().data)

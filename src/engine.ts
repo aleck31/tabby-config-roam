@@ -442,8 +442,10 @@ export class RoamEngine {
       this.host.log(`Joined the cloud config last changed by ${remote.updatedBy}`)
     } else if (base && conflicts.length) {
       const removed = conflicts.filter(k => !merged.has(k))
-      const changed = conflicts.filter(k => merged.has(k))
+      const changed = conflicts.filter(k => merged.has(k) && local.has(k))
+      const restored = conflicts.filter(k => merged.has(k) && !local.has(k))
       if (changed.length) this.host.log(`This device and ${remote!.updatedBy} both changed ${describeKeys(changed, merged, local)}; kept the cloud value`)
+      if (restored.length) this.host.log(`${remote!.updatedBy} changed ${describeKeys(restored, merged)}, which this device had removed; restored here`)
       if (removed.length) this.host.log(`${remote!.updatedBy} removed ${describeKeys(removed, local)}, which this device had changed; removed here too`)
     }
 

@@ -6,6 +6,8 @@
 
 - Profiles reach other devices exactly as Tabby saved them: a jump host saved with "Save as profile" keeps its user there, so WinSCP through it works on every device
 - Local shell and serial profiles, their defaults (global and per group), the default profile for new tabs and saved layouts holding a local shell or serial tab stay on the device that set them, instead of reaching other machines where their paths, user names or ports don't exist; saved layouts of SSH or Telnet tabs still roam everywhere
+- Profiles that stay on a device keep their place in its profile list when a change arrives from the cloud
+- The log says when another device's edit brought back a profile this device had removed
 - A newly opened Tabby window shows the current roaming status on the Config Roam page instead of "Idle" until the next check
 
 ## v0.5.4 — 2026-12-05
