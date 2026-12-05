@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A storage service that accepts conditional writes but ignores them is now detected before the first write, and roaming warns once instead of silently losing one device's edit when two devices save at the same moment
 - Clear Cloud Data could be undone by a device that polled mid-clear and re-adopted the old 0.5.0 `config.json`, reverting every device to it; the old file is now deleted first
 - Taking over a 0.5.0 `config.json` gives the copy a new identity, so a device still on 0.5.0 joins it on upgrade instead of having its recent edits reverted
 - When two devices of the same OS joined at once, the slower one could lose its local shell profiles and other per-OS settings

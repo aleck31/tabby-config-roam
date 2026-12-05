@@ -155,6 +155,7 @@ export class RoamEngine {
   vaultHeld = false
   /** Failed checks in a row; waiting for a passphrase or the vault does not count. */
   failures = 0
+  private warnedUnconditional = false
 
   private remote: Remote | null = null
   private chain: Promise<unknown> = Promise.resolve()
@@ -418,7 +419,8 @@ export class RoamEngine {
         if (e instanceof PreconditionFailed) return true
         throw e
       }
-      if (!this.store.conditionalWrites) this.host.log('This storage does not support conditional writes; concurrent edits fall back to last-writer-wins.', 'error')
+      if (!this.store.conditionalWrites && !this.warnedUnconditional) this.host.log('This storage does not honour conditional writes; edits made on two devices at the same moment fall back to last-writer-wins.', 'error')
+      this.warnedUnconditional ||= !this.store.conditionalWrites
       this.remote = { etag, id: docId, encryption, data, updatedBy: this.host.deviceName(), updatedAt: new Date().toISOString() }
       this.cloudEncrypted = !!encryption
       this.lastChange = this.remote

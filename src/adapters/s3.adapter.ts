@@ -37,6 +37,7 @@ function status(e: any): number | undefined {
 
 export class S3Adapter implements RoamStore {
   conditionalWrites = true
+  private probed = false
   private client: S3Client
   private prefix: string
 
@@ -116,6 +117,15 @@ export class S3Adapter implements RoamStore {
   }
 
   async put(body: Buffer, condition: PutCondition): Promise<string> {
+    if (!this.probed) {
+      this.probed = true
+      // Best effort: a failed probe (e.g. no s3:DeleteObject) leaves the assumption, and Test Connection reports why.
+      try {
+        if (!(await this.probeWrite()).conditional) this.conditionalWrites = false
+      } catch {}
+    }
+    // Without an ETag there is nothing to match against, so this write cannot be conditional.
+    if ('ifMatch' in condition && !condition.ifMatch) this.conditionalWrites = false
     const input: PutObjectCommandInput = {
       Bucket: this.config.bucket,
       Key: this.key(DOC),
@@ -154,30 +164,38 @@ export class S3Adapter implements RoamStore {
     }
   }
 
-  /** Creates, re-creates and deletes a random object; reports whether `If-None-Match` is honoured. */
+  /** Creates, re-writes and deletes a random object; reports whether `If-None-Match` and `If-Match` are both honoured. */
   async probeWrite(): Promise<{ conditional: boolean }> {
     const Key = this.key(`.roam-test-${randomBytes(6).toString('hex')}`)
-    const put = (conditional: boolean): Promise<any> => this.send(new PutObjectCommand({
-      Bucket: this.config.bucket, Key, Body: 'tabby-config-roam connection test', ...conditional ? { IfNoneMatch: '*' } : {},
+    const put = (condition: Partial<PutObjectCommandInput>): Promise<any> => this.send(new PutObjectCommand({
+      Bucket: this.config.bucket, Key, Body: 'tabby-config-roam connection test', ...condition,
     }))
+    // Some stores accept a conditional write and ignore the condition; only a write that must fail tells.
+    const refused = async (condition: Partial<PutObjectCommandInput>): Promise<boolean> => {
+      try {
+        await put(condition)
+        return false
+      } catch (e: any) {
+        if (status(e) === 412 || status(e) === 409) return true
+        if (status(e) === 501 || e.name === 'NotImplemented') return false
+        throw e
+      }
+    }
     let conditional = true
     try {
-      await put(true)
+      await put({ IfNoneMatch: '*' })
     } catch (e: any) {
       if (status(e) === 403) e.message = `Access denied writing. The identity needs s3:PutObject on ${this.config.bucket}/${this.prefix}*.`
       if (status(e) !== 501 && e.name !== 'NotImplemented') throw e
       conditional = false
-      await put(false)
+      await put({})
     }
     let failure: any = null
     if (conditional) {
       try {
-        // A second create-only write must be refused; if it lands, the store ignores the condition.
-        await put(true)
-        conditional = false
+        conditional = await refused({ IfNoneMatch: '*' }) && await refused({ IfMatch: '"tabby-config-roam-mismatch"' })
       } catch (e: any) {
-        if (status(e) === 501 || e.name === 'NotImplemented') conditional = false
-        else if (status(e) !== 412 && status(e) !== 409) failure = e
+        failure = e
       }
     }
     try {
