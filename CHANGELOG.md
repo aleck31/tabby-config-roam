@@ -1,0 +1,39 @@
+# Changelog
+
+## v0.5.0 — 2026-12-05
+
+**Upgrade every device.** The cloud data format changed: 0.4.x and 0.5 cannot roam on the same prefix. The first device on 0.5 creates `config.json` from its local config and the others join it. Files left by 0.4 (`manifest.json`, `*.enc`, `master.key`) are no longer used; delete them once every device runs 0.5.
+
+### Changed
+
+- The cloud is the source of truth: one `config.json` holds the roamed config, local changes are written back within seconds and other devices pick them up on their next check (every 30 s by default, configurable). Push/Pull are replaced by automatic merging and a **Sync Now** button
+- Changes merge per setting (profiles by id); a setting changed on two devices at once keeps the cloud value and the log names it
+- Writes use S3 conditional writes, so two devices never overwrite each other blindly
+- Encryption covers the whole document with AES-256-GCM and PBKDF2-SHA256 (600,000 iterations); a new device unlocks an encrypted cloud from the Encryption section; Change Passphrase and Remove Encryption apply at once
+- Hotkeys, terminal font, default profile, local shell profiles and SSH agent settings roam only between devices on the same OS
+- Electron flags, hacks and Tabby's "Encrypt config file" setting no longer roam
+- Editing storage settings while roaming pauses it until you click **Sync Now**, so half-typed values never reach the cloud
+- With Tabby's "Encrypt config file" on, roaming waits while the vault is locked instead of prompting from the background
+
+### Added
+
+- **AWS profile** credentials: IAM Identity Center (SSO), `credential_process` such as IAM Roles Anywhere, assume-role
+- **Storage Provider** choice: Amazon S3 or S3-compatible (MinIO, Cloudflare R2, …)
+- **Test Connection** checks read, write, delete and conditional-write support step by step and leaves no files
+- **Device name**, shown to other devices as the author of a change
+- Activity log kept across restarts, with **Clear Log**
+- `README.txt` in the cloud folder, written once when the cloud config is created
+
+### Fixed
+
+- Two devices no longer sync endlessly with each other
+- Several Tabby windows no longer roam at once: one window runs roaming, the others show its status and pass actions to it
+- Setting a passphrase on an unencrypted cloud no longer leaves it half-encrypted or locked
+- A second device can join an encrypted cloud from the UI
+- Storage credential changes apply without restarting Tabby
+- Local changes are no longer lost after a restart
+- Vault roaming no longer loses secrets: it is unavailable while "Encrypt config file" is on, and a device keeps its own vault when it differs from the cloud one
+- Clear Cloud Data removes every file the plugin wrote and turns roaming off on this device
+- Inputs are readable in dark themes; show/hide icons sit inside their fields
+- The documented IAM permissions include the required `s3:ListBucket`
+- Installing the plugin no longer downloads unused copies of the AWS SDK and js-yaml; the bundled js-yaml has the merge-key DoS fix
