@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.5 — 2026-12-06
 
 ### Fixed
 
@@ -10,6 +10,7 @@
 - The log says when another device's edit brought back a profile this device had removed
 - Profiles that stay on a device move to Ungrouped when another device deletes their group, instead of showing the group's id
 - A check abandoned after timing out no longer logs anything if it resumes later
+- SSH profile defaults that equal Tabby's own, such as "Disable dynamic tab title", reach other devices instead of being dropped there
 - A newly opened Tabby window shows the current roaming status on the Config Roam page instead of "Idle" until the next check
 
 ## v0.5.4 — 2026-12-05

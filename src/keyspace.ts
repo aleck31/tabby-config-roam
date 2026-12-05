@@ -225,7 +225,10 @@ export function explode(config: Record<string, any>, fields: string[], defaults:
   const keepsUnder = (f: string): boolean => [...keep].some(k => k === f || k.startsWith(`${f}.`))
   for (const f of fields) {
     const v = config[f]
-    if (v === undefined || isEmptyContainer(v) || (!keepsUnder(f) && isDefault(v, defaults[f]))) continue
+    // Tabby reads a `__nonStructural` field whole: a stored one is never merged with its default, so no part of it is default.
+    const whole = isPlainObject(defaults[f]) && !!defaults[f].__nonStructural
+    const fieldDefault = whole ? Object.fromEntries(Object.entries(defaults[f]).filter(([k]) => k !== '__nonStructural')) : defaults[f]
+    if (v === undefined || isEmptyContainer(v) || (!keepsUnder(f) && isDefault(v, fieldDefault))) continue
     if (!ATOMIC_FIELDS.includes(f) && (isIdArray(v) || (SET_ARRAYS[f] && Array.isArray(v)))) {
       listKeys(f, v).forEach((key, i) => { if (!isDeviceOnlyItem(f, v[i])) out.set(`${f}#${key}`, sharedItem(f, v[i])) })
     } else if (!ATOMIC_FIELDS.includes(f) && isPlainObject(v) && Object.keys(v).length) {
@@ -233,7 +236,7 @@ export function explode(config: Record<string, any>, fields: string[], defaults:
         if (sub === undefined || DEVICE_ONLY_KEYS.includes(`${f}.${k}`)) continue
         if (SET_ARRAYS[`${f}.${k}`] && Array.isArray(sub)) {
           listKeys(`${f}.${k}`, sub).forEach((key, i) => out.set(`${f}.${k}#${key}`, sub[i]))
-        } else if (keep.has(`${f}.${k}`) || !isDefault(sub, defaults[f]?.[k])) {
+        } else if (keep.has(`${f}.${k}`) || whole || !isDefault(sub, defaults[f]?.[k])) {
           out.set(`${f}.${k}`, sub)
         }
       }

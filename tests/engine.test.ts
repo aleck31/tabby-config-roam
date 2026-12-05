@@ -822,6 +822,17 @@ describe('RoamEngine', () => {
     expect(b.config.profiles.map((p: any) => [p.name, p.group])).toEqual([['board', undefined], ['one', undefined]])
   })
 
+  it('roams SSH profile defaults that equal Tabby\'s, since Tabby reads profileDefaults whole', async () => {
+    const store = new MemoryStore()
+    // tabby-core configDefaults.yaml: profileDefaults is __nonStructural with ssh.disableDynamicTitle: true.
+    const tabby = { profileDefaults: { __nonStructural: true, ssh: { disableDynamicTitle: true } } }
+    const a = new Device('A', store, { profileDefaults: { ssh: { disableDynamicTitle: true }, telnet: { disableDynamicTitle: true } } })
+    const b = new Device('B', store, { profileDefaults: { ssh: { disableDynamicTitle: true } } }, 'win32')
+    a.defaults = tabby; b.defaults = tabby
+    await a.sync(); await b.sync(); await a.sync()
+    expect(b.config.profileDefaults).toEqual({ ssh: { disableDynamicTitle: true }, telnet: { disableDynamicTitle: true } })
+  })
+
   it('never roams the plugin blacklist, which could disable this plugin everywhere', async () => {
     const store = new MemoryStore()
     const a = new Device('A', store, { enableWelcomeTab: false, pluginBlacklist: ['tabby-config-roam'] })
