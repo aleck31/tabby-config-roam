@@ -67,6 +67,7 @@ class Device {
   profileDefaults: (p: Record<string, any>) => Record<string, any> = () => ({})
   logs: string[] = []
   writable = true
+  active = true
   /** Mimics Tabby rewriting the config after a save, e.g. re-creating `profiles: []`. */
   afterWrite: (c: Record<string, any>) => void = () => undefined
   engine: RoamEngine
@@ -87,6 +88,7 @@ class Device {
       defaults: () => this.defaults,
       osDependentKeys: () => this.osDependent,
       profileDefaults: p => this.profileDefaults(p),
+      active: () => this.active,
       localWritable: () => this.writable,
       log: m => { this.logs.push(m) },
       notify: () => undefined,
@@ -448,6 +450,24 @@ describe('RoamEngine', () => {
     expect(b.engine.status).toBe('locked')
     await b.engine.unlock('second pass')
     expect(b.engine.status).toBe('synced')
+  })
+
+  it('writes nothing from a window that no longer runs roaming, and logs no failure', async () => {
+    const { store, a, b } = await converged()
+    b.config.profiles.push({ id: 'p3', name: 'new' })
+    await b.sync()
+    const puts = store.puts
+    const config = clone(a.config)
+    const logs = a.logs.length
+    // Window a lost the lease while blocked; it still holds a stale view.
+    a.active = false
+    a.config.profiles = a.config.profiles.filter((p: any) => p.id !== 'p1')
+    await a.engine.reconcile()
+    expect(store.puts).toBe(puts)
+    expect(a.config.profiles.map((p: any) => p.id)).toEqual(config.profiles.map((p: any) => p.id).filter((id: string) => id !== 'p1'))
+    expect(a.logs.length).toBe(logs)
+    await expect(a.engine.clearCloud()).rejects.toThrow('took over roaming')
+    expect(store.body).not.toBeNull()
   })
 
   it('keeps a device\'s local shells when another device of its OS creates the slot first', async () => {

@@ -52,6 +52,8 @@ export interface EngineHost {
   osDependentKeys(): ReadonlySet<string>
   /** Tabby's defaults for one profile (base, provider, global and group defaults merged), as its own cleanup uses them. */
   profileDefaults(profile: Record<string, any>): Record<string, any>
+  /** False once this window no longer runs roaming; checked right before every write. */
+  active(): boolean
   /** False while Tabby cannot save its config without prompting, e.g. an encrypted config with the vault locked. */
   localWritable(): boolean
   log(message: string, level?: 'info' | 'success' | 'error'): void
@@ -86,6 +88,9 @@ export class LockedError extends Error {}
 
 /** Roaming waits for something the user has to do in Tabby, such as unlocking the vault. */
 export class WaitingError extends Error {}
+
+/** This window stopped running roaming (another window took over, or roaming restarted) before it could write. */
+export class InactiveError extends Error {}
 
 /** The cloud config was encrypted when last agreed on and is plaintext now; only the user can tell removal from tampering. */
 export class UnencryptedError extends Error {}
@@ -156,6 +161,7 @@ export class RoamEngine {
   /** Failed checks in a row; waiting for a passphrase or the vault does not count. */
   failures = 0
   private warnedUnconditional = false
+  private stopped = false
 
   private remote: Remote | null = null
   private chain: Promise<unknown> = Promise.resolve()
@@ -177,6 +183,15 @@ export class RoamEngine {
   }
 
   /** Requests made while a reconcile is waiting to start share it, so no change is left behind. */
+  /** Called when this engine is replaced or its window stops leading; a pass in flight then writes nothing more. */
+  stop(): void {
+    this.stopped = true
+  }
+
+  private guard(): void {
+    if (this.stopped || !this.host.active()) throw new InactiveError('Another Tabby window took over roaming before this action finished; try again.')
+  }
+
   reconcile(): Promise<void> {
     if (!this.queued) {
       const run = this.chain.then(() => {
@@ -217,7 +232,9 @@ export class RoamEngine {
         const encryption = passphrase ? newEncryptionParams() : null
         let etag: string
         try {
-          etag = await this.store.put(await this.seal(remote.data, encryption, passphrase, remote.id), { ifMatch: remote.etag })
+          const body = await this.seal(remote.data, encryption, passphrase, remote.id)
+          this.guard()
+          etag = await this.store.put(body, { ifMatch: remote.etag })
         } catch (e) {
           if (e instanceof PreconditionFailed) continue
           throw e
@@ -226,6 +243,7 @@ export class RoamEngine {
         this.remote = { ...remote, etag, encryption, updatedBy: this.host.deviceName(), updatedAt: new Date().toISOString() }
         this.cloudEncrypted = !!encryption
         const saved = this.state.load()
+        this.guard()
         this.state.save({ etag, base: saved?.base ?? {}, encrypted: !!encryption, docId: remote.id })
         this.host.log(encryption ? 'Cloud config encrypted with the new passphrase' : 'Encryption removed; the cloud config is plaintext', 'success')
         return
@@ -238,6 +256,7 @@ export class RoamEngine {
   acceptUnencrypted(): Promise<void> {
     return this.exclusive(async () => {
       const saved = this.state.load()
+      this.guard()
       if (saved) this.state.save({ ...saved, encrypted: false })
       this.host.storePassphrase('')
       this.host.log('Accepted the unencrypted cloud config; cleared this device\'s passphrase')
@@ -266,12 +285,15 @@ export class RoamEngine {
       const docId = randomBytes(8).toString('hex')
       let etag: string
       try {
-        etag = await this.store.put(await this.seal(data, encryption, passphrase, docId), res.kind === 'ok' ? { ifMatch: res.etag } : { ifNoneMatch: '*' })
+        const body = await this.seal(data, encryption, passphrase, docId)
+        this.guard()
+        etag = await this.store.put(body, res.kind === 'ok' ? { ifMatch: res.etag } : { ifNoneMatch: '*' })
       } catch (e) {
         if (e instanceof PreconditionFailed) throw new Error('The cloud config changed meanwhile; try again.')
         throw e
       }
       this.remote = { etag, id: docId, encryption, data, updatedBy: this.host.deviceName(), updatedAt: new Date().toISOString() }
+      this.guard()
       this.state.save({ etag, base: hashAll(local), encrypted: true, docId })
       this.cloudEncrypted = true
       this.status = 'synced'
@@ -284,6 +306,7 @@ export class RoamEngine {
   /** Deletes the cloud document; the next reconcile treats this device as joining an empty cloud. */
   clearCloud(): Promise<void> {
     return this.exclusive(async () => {
+      this.guard()
       await this.store.deleteAll()
       this.state.save(null)
       this.remote = null
@@ -310,6 +333,10 @@ export class RoamEngine {
       this.lastFailure = ''
       this.failures = 0
     } catch (e: any) {
+      if (e instanceof InactiveError) {
+        this.status = 'idle'
+        throw e
+      }
       this.status = e instanceof LockedError ? 'locked' : e instanceof WaitingError ? 'waiting' : e instanceof UnencryptedError ? 'unencrypted' : isNetworkError(e) ? 'offline' : 'error'
       if (this.status === 'offline' || this.status === 'error') this.failures++
       this.message = e?.message || String(e)
@@ -357,7 +384,10 @@ export class RoamEngine {
       local = explodeLocal(localConfig)
       localHashes = hashAll(local)
     }
-    const save = (etag: string, hashes: HashMap, encrypted: boolean): void => this.state.save({ etag, base: { ...keep, ...hashes }, encrypted, docId })
+    const save = (etag: string, hashes: HashMap, encrypted: boolean): void => {
+      this.guard()
+      this.state.save({ etag, base: { ...keep, ...hashes }, encrypted, docId })
+    }
 
     // The vault is one encrypted blob: replacing a vault this device never shared would lose its secrets.
     const held = fields.includes('vault') && localConfig.vault !== undefined && remote?.data.vault !== undefined
@@ -394,6 +424,7 @@ export class RoamEngine {
       if (diffCount(hashAll(explodeLocal(fresh)), localHashes)) return true
       const next = { ...fresh }
       applyKeys(next, merged, fields, remoteData, remoteSlot ?? {}, fresh)
+      this.guard()
       await this.host.writeLocal(next)
       // Until the push below lands, the cloud state is what both sides agree on.
       // Without this OS's slot the cloud holds none of its per-OS keys, so local ones are not agreed yet.
@@ -414,7 +445,9 @@ export class RoamEngine {
       if (remoteSlot || Object.keys(slotData).length) data[slot] = slotData
       let etag: string
       try {
-        etag = await this.store.put(await this.seal(data, encryption, this.host.passphrase(), docId), remote ? { ifMatch: remote.etag } : { ifNoneMatch: '*' })
+        const body = await this.seal(data, encryption, this.host.passphrase(), docId)
+        this.guard()
+        etag = await this.store.put(body, remote ? { ifMatch: remote.etag } : { ifNoneMatch: '*' })
       } catch (e) {
         if (e instanceof PreconditionFailed) return true
         throw e

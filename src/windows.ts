@@ -53,6 +53,17 @@ export class LeaderLease {
     }
   }
 
+  /**
+   * Whether this window may still write as the leader right now. A window blocked for longer than the lease (a confirm
+   * dialog) has not ticked: it still leads unless another window has claimed the lease meanwhile, and renews it if so.
+   */
+  holds(): boolean {
+    const lease = this.read()
+    if (!this.isLeader || lease?.id !== this.id) return false
+    if (lease.until < this.now()) this.storage.setItem(LEASE_KEY, JSON.stringify({ id: this.id, until: this.now() + LEASE_MS }))
+    return true
+  }
+
   /** Hands the lease over at once, e.g. when the window closes. */
   release(): void {
     if (this.read()?.id === this.id) this.storage.removeItem(LEASE_KEY)

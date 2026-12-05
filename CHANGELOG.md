@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- With several Tabby windows open, a window left waiting on a confirmation dialog could keep syncing after another window had taken over and push an outdated config; it now writes nothing and asks you to try the action again
 - A storage service that accepts conditional writes but ignores them is now detected before the first write, and roaming warns once instead of silently losing one device's edit when two devices save at the same moment
 - Clear Cloud Data could be undone by a device that polled mid-clear and re-adopted the old 0.5.0 `config.json`, reverting every device to it; the old file is now deleted first
 - Taking over a 0.5.0 `config.json` gives the copy a new identity, so a device still on 0.5.0 joins it on upgrade instead of having its recent edits reverted

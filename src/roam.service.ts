@@ -260,6 +260,7 @@ export class RoamService {
       defaults: () => this.config.getDefaults(),
       osDependentKeys: () => osDependent,
       profileDefaults: p => this.profiles.getProfileDefaults(p as any).reduce(configMerge, {}),
+      active: () => this.lease.holds(),
       localWritable: () => !this.configEncrypted() || this.vault.isOpen(),
       log: (m, l) => this.log(m, l),
       notify: m => this.notifications.info(m),
@@ -276,6 +277,7 @@ export class RoamService {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     window.removeEventListener('focus', this.onFocus)
+    this.engine?.stop()
     this.engine = null
   }
 

@@ -36,6 +36,24 @@ describe('LeaderLease', () => {
     expect(b.isLeader).toBe(true)
   })
 
+  it('still holds after a long block when no window claimed meanwhile, and not once another did', () => {
+    const area = new SharedArea()
+    const a = lease(area, 'a')
+    const b = lease(area, 'b')
+    a.tick(); now += 3000; a.tick()
+    expect(a.holds()).toBe(true)
+    // A confirm dialog blocks window a for 20 s; nobody else ticks.
+    now += 20000
+    expect(a.holds()).toBe(true)
+    b.tick()
+    expect(b.isLeader).toBe(false)
+    // Blocked again, and this time window b claims the expired lease.
+    now += 20000
+    b.tick()
+    expect(a.isLeader).toBe(true)
+    expect(a.holds()).toBe(false)
+  })
+
   it('does not lead on a claim another window overwrote before it could see it', () => {
     const area = new SharedArea()
     const storage = area.window()
