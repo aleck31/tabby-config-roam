@@ -395,7 +395,8 @@ export class RoamEngine {
       applyKeys(next, merged, fields, remoteData, remoteSlot ?? {}, fresh)
       await this.host.writeLocal(next)
       // Until the push below lands, the cloud state is what both sides agree on.
-      save(remote.etag, remoteHashes, !!remote.encryption)
+      // Without this OS's slot the cloud holds none of its per-OS keys, so local ones are not agreed yet.
+      save(remote.etag, remoteSlot ? remoteHashes : hashAll(remoteShared), !!remote.encryption)
       this.host.log(`Applied ${plural(toLocal, 'change')} from ${remote.updatedBy}: ${describeKeys(diffKeys(mergedHashes, localHashes), merged, local)}`, 'success')
       this.host.notify(`Config updated from ${remote.updatedBy}`)
     }

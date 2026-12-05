@@ -450,6 +450,20 @@ describe('RoamEngine', () => {
     expect(b.engine.status).toBe('synced')
   })
 
+  it('keeps a device\'s local shells when another device of its OS creates the slot first', async () => {
+    const store = new MemoryStore()
+    const win = new Device('win', store, { profiles: [{ id: 's1', type: 'ssh', name: 'prod' }] }, 'win32')
+    await win.sync()
+    const mac1 = new Device('mac1', store, { profiles: [{ id: 'zsh', type: 'local', name: 'zsh' }] })
+    const mac2 = new Device('mac2', store, { profiles: [{ id: 'fish', type: 'local', name: 'fish' }] })
+    // mac2's first push loses to mac1, which joins and creates the @darwin slot meanwhile.
+    store.beforePut = () => mac1.sync()
+    await mac2.sync()
+    await mac1.sync(); await mac2.sync()
+    expect(mac2.config.profiles.map((p: any) => p.id).sort()).toEqual(['fish', 's1', 'zsh'])
+    expect(store.doc().data['@darwin'].profiles.map((p: any) => p.id).sort()).toEqual(['fish', 'zsh'])
+  })
+
   it('ignores the defaults Tabby writes into a stored profile, so another device\'s edit to it survives', async () => {
     const store = new MemoryStore()
     // ProfilesService.getProfileDefaults for an SSH profile, reduced; the KEX list differs between Tabby versions.

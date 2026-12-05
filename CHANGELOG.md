@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- When two devices of the same OS joined at once, the slower one could lose its local shell profiles and other per-OS settings
 - Connecting to a profile or opening the profile selector no longer uploads the defaults Tabby fills into the stored profile, which could undo another device's edit to that profile or pin one Tabby version's SSH algorithm lists on every device
 - Disabled plugins no longer roam: disabling a plugin, including Config Roam itself, on one device no longer disables it on every device
 - A device no longer deletes another device's setting from the cloud when that value happens to be its own default, for example after Tabby changed a default between versions
