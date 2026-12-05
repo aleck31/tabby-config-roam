@@ -1,4 +1,4 @@
-import { Component, OnDestroy } from '@angular/core'
+import { Component, HostBinding, OnDestroy } from '@angular/core'
 import { Subscription } from 'rxjs'
 import { ConfigService } from 'tabby-core'
 import { RoamService, MIN_INTERVAL_SECONDS, TestStep, BACKOFF_MINUTES } from '../roam.service'
@@ -10,6 +10,19 @@ import { STORAGE_PROVIDERS } from '../providers'
 declare const PLUGIN_VERSION: string
 
 type Result = { success: boolean; message: string } | null
+
+/**
+ * Tabby caps every plugin settings page at 600 px (settings-tab-body). Log lines read better wider, so this page alone
+ * widens the cap to 900 px while the Logs tab is open; forms keep Tabby's width.
+ */
+function allowWideLogs(): void {
+  const id = 'tabby-config-roam-wide'
+  if (document.getElementById(id)) return
+  const style = document.createElement('style')
+  style.id = id
+  style.textContent = 'settings-tab-body:has(> sync-settings.roam-wide) { max-width: 900px; }'
+  document.head.appendChild(style)
+}
 
 /** Compares dotted numeric versions; pre-release suffixes are ignored. */
 function compareVersions(a: string, b: string): number {
@@ -143,7 +156,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
             </div>
           </div>
         </div>
-        <small class="text-muted d-block mb-2">From ~/.aws/config and ~/.aws/credentials. Works with SSO (run <code>aws sso login</code> first), credential_process such as IAM Roles Anywhere, assume-role and access keys.</small>
+        <small class="text-muted d-block mb-2">Profiles from ~/.aws: SSO, credential_process (e.g. IAM Roles Anywhere), assume-role or keys.</small>
       </div>
       <small *ngIf="isCompatible()" class="text-muted d-block mb-2">Safe concurrent edits need a store with conditional writes (If-Match), such as MinIO or Cloudflare R2; without them, simultaneous edits on two devices fall back to last-writer-wins.</small>
       <div class="form-group d-flex align-items-center flex-wrap" style="gap: 0.5rem;">
@@ -267,7 +280,7 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'encrypted' | 'plain'
       </div>
       <small class="text-muted d-block mb-2">Uploads, changes taken from the cloud and errors on this device; the last 200 are kept across restarts.</small>
       <div *ngIf="!roam.logs.length" class="text-muted">Nothing synced yet. Uploads, changes from the cloud and errors will appear here.</div>
-      <div style="max-height: 400px; overflow-y: auto; font-family: monospace; font-size: 12px;">
+      <div style="font-family: monospace; font-size: 12px;">
         <div *ngFor="let log of roam.logs" [class.text-danger]="log.level === 'error'" [class.text-success]="log.level === 'success'">
           <span class="text-muted">{{ logTime(log.time) }}</span>&nbsp;{{ log.message }}
         </div>
@@ -324,6 +337,7 @@ export class SyncSettingsComponent implements OnDestroy {
     public config: ConfigService,
     public roam: RoamService,
   ) {
+    allowWideLogs()
     this.loadProfiles()
     this.draft = this.roam.storageSettings()
     this.draftBase = JSON.stringify(this.draft)
@@ -331,6 +345,10 @@ export class SyncSettingsComponent implements OnDestroy {
     this.configSub = this.config.changed$.subscribe(() => {
       if (JSON.stringify(this.draft) === this.draftBase) this.discardStorage()
     })
+  }
+
+  @HostBinding('class.roam-wide') get wide(): boolean {
+    return this.activeTab === 'logs'
   }
 
   ngOnDestroy(): void {
