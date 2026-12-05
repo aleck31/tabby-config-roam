@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The log says when a change removed something, including a profile another device deleted while this one was editing it, instead of only "kept the cloud value"
 - SSH known hosts, custom color schemes and the command and provider blacklists merge entry by entry: entries added on two devices at once are all kept, instead of one device's being dropped
 - The SSH X11 display, the WinSCP path and the screen the window docks to are kept on each device instead of roaming
 - With several Tabby windows open, a window left waiting on a confirmation dialog could keep syncing after another window had taken over and push an outdated config; it now writes nothing and asks you to try the action again

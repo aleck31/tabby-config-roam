@@ -547,6 +547,17 @@ describe('RoamEngine', () => {
     expect(a.config.ssh.knownHosts.map((h: any) => `${h.host}=${h.digest}`).sort()).toEqual(['h0=new', 'h2=d-h2'])
   })
 
+  it('says in the log when a profile was removed, including one this device had just changed', async () => {
+    const { a, b } = await converged()
+    a.config.profiles = a.config.profiles.filter((p: any) => p.id !== 'p2')
+    b.config.profiles = b.config.profiles.map((p: any) => p.id === 'p2' ? { ...p, name: 'dev-edited' } : p)
+    await a.sync()
+    expect(a.logs.at(-1)).toContain('removed profile “dev”')
+    await b.sync()
+    expect(b.config.profiles.map((p: any) => p.id)).toEqual(['p1'])
+    expect(b.logs.join('\n')).toContain('A removed profile “dev-edited”, which this device had changed; removed here too')
+  })
+
   it('never roams the plugin blacklist, which could disable this plugin everywhere', async () => {
     const store = new MemoryStore()
     const a = new Device('A', store, { enableWelcomeTab: false, pluginBlacklist: ['tabby-config-roam'] })

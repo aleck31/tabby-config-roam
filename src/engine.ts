@@ -123,8 +123,12 @@ function plural(n: number, word: string): string {
 }
 
 /** Up to three keys by their user-facing names, looking values up in `maps` in turn. */
-function describeKeys(keys: string[], ...maps: KeyMap[]): string {
-  const names = keys.slice(0, 3).map(k => describeKey(k, maps.find(m => m.has(k))?.get(k)))
+/** Names `keys` as they stand in `result`, marking those it no longer has as removed; `maps` supply their names. */
+function describeKeys(keys: string[], result: KeyMap, ...maps: KeyMap[]): string {
+  const names = keys.slice(0, 3).map(k => {
+    const name = describeKey(k, [result, ...maps].find(m => m.has(k))?.get(k))
+    return result.has(k) ? name : `removed ${name}`
+  })
   return keys.length > 3 ? `${names.join(', ')} and ${keys.length - 3} more` : names.join(', ')
 }
 
@@ -414,7 +418,10 @@ export class RoamEngine {
     if (!base && remote) {
       this.host.log(`Joined the cloud config last changed by ${remote.updatedBy}`)
     } else if (base && conflicts.length) {
-      this.host.log(`This device and ${remote!.updatedBy} both changed ${describeKeys(conflicts, remoteKeys, local)}; kept the cloud value`)
+      const removed = conflicts.filter(k => !merged.has(k))
+      const changed = conflicts.filter(k => merged.has(k))
+      if (changed.length) this.host.log(`This device and ${remote!.updatedBy} both changed ${describeKeys(changed, merged, local)}; kept the cloud value`)
+      if (removed.length) this.host.log(`${remote!.updatedBy} removed ${describeKeys(removed, local)}, which this device had changed; removed here too`)
     }
 
     const toLocal = diffCount(mergedHashes, localHashes)
