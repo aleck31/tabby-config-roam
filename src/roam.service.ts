@@ -47,6 +47,15 @@ export const BACKOFF_MINUTES = BACKOFF_MS / 60_000
 
 const IDLE_VIEW: RoamView = { running: false, status: 'idle', message: '', lastCheckedAt: null, lastChange: null, cloudEncrypted: null, vaultHeld: false, pending: 0, backoff: false }
 
+/** The view the leader window last shared. */
+function loadView(): RoamView {
+  try {
+    return JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null') ?? IDLE_VIEW
+  } catch {
+    return IDLE_VIEW
+  }
+}
+
 export const MIN_INTERVAL_SECONDS = 10
 const LOG_KEY = 'tabby-config-roam:log'
 const LOG_LIMIT = 200
@@ -78,7 +87,8 @@ export class RoamService {
   private runningInterval = 0
   private lease: LeaderLease
   private bus: WindowBus
-  private followerView: RoamView = IDLE_VIEW
+  // A window opened after the leader's last change would otherwise show Idle until the next one.
+  private followerView: RoamView = loadView()
   private published = ''
   private onFocus = (): void => {
     const last = this.engine?.lastCheckedAt?.getTime() ?? 0
@@ -341,6 +351,7 @@ export class RoamService {
   private follow(): void {
     this.halt()
     this.published = ''
+    this.followerView = loadView()
   }
 
   /** Runs on the leader for another window. */
@@ -363,13 +374,7 @@ export class RoamService {
   private onStorage(key: string | null): void {
     this.bus.onStorage(key, this.lease.isLeader ? r => this.handle(r) : undefined)
     if (key === LOG_KEY || key === null) this.logs = loadLog()
-    if (key === VIEW_KEY && !this.lease.isLeader) {
-      try {
-        this.followerView = JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null') ?? IDLE_VIEW
-      } catch {
-        this.followerView = IDLE_VIEW
-      }
-    }
+    if (key === VIEW_KEY && !this.lease.isLeader) this.followerView = loadView()
   }
 
   /** Leader only: shares the view with the other windows when it changes. */
