@@ -9,7 +9,7 @@ export const SYNC_CATEGORIES: SyncCategory[] = [
   {
     id: 'profiles',
     name: 'Profiles',
-    label: 'SSH, Local Shell connections, groups and saved layouts',
+    label: 'SSH connections, groups and saved layouts',
     fields: ['profiles', 'groups', 'profileDefaults', 'profileBlacklist', 'defaultQuickConnectProvider'],
   },
   {

@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Serial connections, local shell and serial defaults (global and per group) and saved layouts holding a local shell or serial tab stay on the device that set them, instead of reaching other machines where their paths, user names or ports don't exist; saved layouts of SSH or Telnet tabs still roam everywhere
+- Local shell and serial profiles, their defaults (global and per group), the default profile for new tabs and saved layouts holding a local shell or serial tab stay on the device that set them, instead of reaching other machines where their paths, user names or ports don't exist; saved layouts of SSH or Telnet tabs still roam everywhere
 - A newly opened Tabby window shows the current roaming status on the Config Roam page instead of "Idle" until the next check
 
 ## v0.5.4 — 2026-12-05

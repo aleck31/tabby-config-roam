@@ -49,8 +49,8 @@ function ordered(path: string, items: Map<string, unknown>, sources: unknown[]):
   return [...order].map(key => items.get(key))
 }
 
-/** Sub-keys that name something on this machine only (a display, a screen, an install path, local shell or serial defaults); they never roam. */
-export const DEVICE_ONLY_KEYS = ['ssh.x11Display', 'ssh.winSCPPath', 'appearance.dockScreen', 'profileDefaults.local', 'profileDefaults.serial']
+/** Sub-keys that name something on this machine only (a display, a screen, an install path, the default profile, local shell or serial defaults); they never roam. */
+export const DEVICE_ONLY_KEYS = ['ssh.x11Display', 'ssh.winSCPPath', 'appearance.dockScreen', 'terminal.profile', 'profileDefaults.local', 'profileDefaults.serial']
 
 /** Profile providers whose group defaults stay on each device, like their global defaults. */
 const DEVICE_ONLY_GROUP_DEFAULTS = ['local', 'serial']
@@ -64,10 +64,10 @@ function roamingLayout(token: any): boolean {
   return ROAMING_TABS.includes(token.type as string)
 }
 
-/** Items that only work on the machine that saved them: serial profiles, and saved layouts holding a local or serial tab. */
+/** Items that only work on the machine that saved them: local shells, serial profiles, and saved layouts holding a local or serial tab. */
 function isDeviceOnlyItem(f: string, item: any): boolean {
   if (f !== 'profiles' || !isPlainObject(item)) return false
-  return item.type === 'serial' || (item.type === 'split-layout' && !roamingLayout((item.options as any)?.recoveryToken))
+  return item.type === 'local' || item.type === 'serial' || (item.type === 'split-layout' && !roamingLayout((item.options as any)?.recoveryToken))
 }
 
 /** `item` without the parts that stay on each device. */
@@ -85,17 +85,15 @@ function withOwnParts(f: string, item: any, own: any): any {
 }
 
 /** Keys stored per operating system, since they only make sense on the OS that set them. */
-export function isPlatformKey(key: string, value: unknown): boolean {
-  return key === 'hotkeys' || key.startsWith('hotkeys.') || key === 'terminal.font' || key === 'terminal.profile'
-    || key === 'ssh.agentPath' || key === 'ssh.agentType'
-    || (key.startsWith('profiles#') && (value as any)?.type === 'local')
+export function isPlatformKey(key: string): boolean {
+  return key === 'hotkeys' || key.startsWith('hotkeys.') || key === 'terminal.font' || key === 'ssh.agentPath' || key === 'ssh.agentType'
 }
 
 /** Splits into [per-OS keys, shared keys]. */
 export function splitPlatform(m: KeyMap): [KeyMap, KeyMap] {
   const platform: KeyMap = new Map()
   const shared: KeyMap = new Map()
-  for (const [k, v] of m) (isPlatformKey(k, v) ? platform : shared).set(k, v)
+  for (const [k, v] of m) (isPlatformKey(k) ? platform : shared).set(k, v)
   return [platform, shared]
 }
 
@@ -128,7 +126,7 @@ export function osDependentKeys(platformDefaults: Record<string, any>[]): Set<st
       if (!DESKTOP_PLATFORMS.includes(platform)) continue
       for (const [f, v] of Object.entries(defaults ?? {})) {
         const subs = !ATOMIC_FIELDS.includes(f) && isPlainObject(v) ? Object.keys(v).map(k => `${f}.${k}`) : [f]
-        for (const key of subs) if (!isPlatformKey(key, undefined)) keys.add(key)
+        for (const key of subs) if (!isPlatformKey(key) && !DEVICE_ONLY_KEYS.includes(key)) keys.add(key)
       }
     }
   }

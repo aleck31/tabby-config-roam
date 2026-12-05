@@ -204,7 +204,7 @@ describe('RoamEngine', () => {
     expect(store.doc().data['@darwin'].hotkeys.copy).toEqual(['A-cloud'])
   })
 
-  it('roams hotkeys, font and local shell profiles only between devices on the same OS', async () => {
+  it('roams hotkeys and font only between devices on the same OS, and keeps local shell profiles on each device', async () => {
     const store = new MemoryStore()
     const mac = new Device('mac', store, {
       profiles: [{ id: 'ssh1', type: 'ssh', name: 'prod' }, { id: 'zsh', type: 'local', name: 'zsh' }],
@@ -229,6 +229,7 @@ describe('RoamEngine', () => {
     expect(mac.config.hotkeys.copy).toEqual(['⌘-C'])
     expect(mac2.config.hotkeys.copy).toEqual(['⌘-C'])
     expect(mac2.config.terminal.font).toEqual('Menlo')
+    expect(mac2.config.profiles.map((p: any) => p.id)).toEqual(['ssh1'])
 
     win.config.profiles.find((p: any) => p.id === 'ssh1').name = 'prod-renamed'
     win.config.hotkeys.paste = ['Ctrl-Shift-V']
@@ -470,19 +471,20 @@ describe('RoamEngine', () => {
     expect(store.body).not.toBeNull()
   })
 
-  it('keeps a device\'s local shells when another device of its OS creates the slot first', async () => {
+  it('keeps a device\'s per-OS settings when another device of its OS creates the slot first', async () => {
     const store = new MemoryStore()
     const win = new Device('win', store, { profiles: [{ id: 's1', type: 'ssh', name: 'prod' }] }, 'win32')
     await win.sync()
-    const mac1 = new Device('mac1', store, { profiles: [{ id: 'zsh', type: 'local', name: 'zsh' }] })
-    const mac2 = new Device('mac2', store, { profiles: [{ id: 'fish', type: 'local', name: 'fish' }] })
+    const mac1 = new Device('mac1', store, { hotkeys: { copy: ['⌘-C'] } })
+    const mac2 = new Device('mac2', store, { hotkeys: { paste: ['⌘-V'] } })
     // mac2's first push loses to mac1, which joins and creates the @darwin slot meanwhile.
     store.beforePut = () => mac1.sync()
     await mac2.sync()
     await mac1.sync(); await mac2.sync()
-    expect(mac2.config.profiles.map((p: any) => p.id).sort()).toEqual(['fish', 's1', 'zsh'])
-    expect(store.doc().data['@darwin'].profiles.map((p: any) => p.id).sort()).toEqual(['fish', 'zsh'])
+    expect(mac2.config.hotkeys).toEqual({ copy: ['⌘-C'], paste: ['⌘-V'] })
+    expect(store.doc().data['@darwin'].hotkeys).toEqual({ copy: ['⌘-C'], paste: ['⌘-V'] })
   })
+
 
   it('ignores the defaults Tabby writes into a stored profile, so another device\'s edit to it survives', async () => {
     const store = new MemoryStore()
@@ -525,6 +527,16 @@ describe('RoamEngine', () => {
     expect(b.config.ssh).toEqual({ x11Display: 'b:1', verifyHostKeys: false })
     expect(a.config.ssh.x11Display).toBe('a:0')
     expect(store.doc().data.ssh).toEqual({ x11Display: 'old:0', verifyHostKeys: false })
+  })
+
+  it('keeps each device\'s default profile for new tabs, which names a profile only that device has', async () => {
+    const store = new MemoryStore()
+    const win1 = new Device('win1', store, { profiles: [{ id: 'local:custom:pwsh7:1', type: 'local', name: 'pwsh 7', options: { command: 'pwsh.exe' } }], terminal: { profile: 'local:custom:pwsh7:1' } }, 'win32')
+    const win2 = new Device('win2', store, { terminal: { profile: 'local:powershell' } }, 'win32')
+    await win1.sync(); await win2.sync(); await win1.sync()
+    expect(win2.config.terminal.profile).toBe('local:powershell')
+    expect(win2.config.profiles ?? []).toEqual([])
+    expect(win1.config.terminal.profile).toBe('local:custom:pwsh7:1')
   })
 
   it('keeps local shell and serial defaults, serial profiles and local layouts on each device; SSH layouts roam', async () => {

@@ -17,7 +17,7 @@ Roam your [Tabby](https://github.com/Eugeny/tabby) config across devices via clo
 
 | Category | Data |
 |----------|------|
-| **Profiles** | SSH and Local Shell connections, groups, saved layouts, profile defaults |
+| **Profiles** | SSH and Telnet connections, groups, saved layouts, profile defaults |
 | **Vault** | Private keys, saved passwords (Tabby's encrypted vault blob) |
 | **Appearance** | Theme, font, hotkeys, accessibility, language |
 | **SSH** | Known hosts |
@@ -27,9 +27,9 @@ A category turned off on a device stays local there: it is neither taken from no
 
 **Vault** roams as Tabby's encrypted vault, so every device needs the same vault master passphrase. It is unavailable while Tabby's **Encrypt config file** option is on, and a device that already has its own, different vault keeps it instead of taking the cloud one.
 
-Hotkeys, terminal font, default profile and local shell profiles are kept **per operating system**: they roam between your Macs, between your Windows machines and between your Linux machines, but a Mac's ⌘ shortcuts or `/bin/zsh` profile never reach Windows.
+Hotkeys and the terminal font are kept **per operating system**: they roam between your Macs, between your Windows machines and between your Linux machines, but a Mac's ⌘ shortcuts never reach Windows.
 
-Serial connections, local shell and serial defaults (global and per group), saved layouts holding a local shell or serial tab, the X11 display, the WinSCP path and the dock screen stay **on the device** that set them; saved layouts of SSH or Telnet tabs roam everywhere.
+Local shell and serial profiles, their defaults (global and per group), the default profile for new tabs, saved layouts holding a local shell or serial tab, the X11 display, the WinSCP path and the dock screen stay **on the device** that set them; saved layouts of SSH or Telnet tabs roam everywhere.
 
 Settings whose Tabby default differs by operating system — right click, paste on middle-click, copy on select — roam like any other setting, so a choice made on Windows also applies on your Mac.
 
