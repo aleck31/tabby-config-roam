@@ -16,11 +16,13 @@ export interface S3Config {
   endpoint?: string
 }
 
-const DOC = 'config.json'
+const DOC = 'roam-config.json'
+/** 0.5.0's name for the document; copied to DOC once, then left for devices not yet upgraded. */
+const LEGACY_DOC = 'config.json'
 const README = 'README.txt'
 const README_TEXT = [
   'This folder holds the Tabby config roamed by the tabby-config-roam plugin.',
-  'config.json is the shared config of every device that roams here; the plugin merges and rewrites it.',
+  'roam-config.json is the shared config of every device that roams here; the plugin merges and rewrites it.',
   'Do not edit or delete files here by hand: use the plugin (Tabby → Settings → Config Roam).',
   '',
   'Plugin: https://www.npmjs.com/package/tabby-config-roam',
@@ -73,14 +75,37 @@ export class S3Adapter implements RoamStore {
   }
 
   async get(ifNoneMatch?: string): Promise<GetResult> {
+    const res = await this.getObject(DOC, ifNoneMatch)
+    return res.kind === 'missing' && await this.adoptLegacy() ? this.getObject(DOC, ifNoneMatch) : res
+  }
+
+  /** Copies 0.5.0's config.json to the current name, only when it is this plugin's document. */
+  private async adoptLegacy(): Promise<boolean> {
+    const old = await this.getObject(LEGACY_DOC)
+    if (old.kind !== 'ok') return false
     try {
-      const r = await this.send(new GetObjectCommand({ Bucket: this.config.bucket, Key: this.key(DOC), IfNoneMatch: ifNoneMatch }))
+      if (JSON.parse(old.body.toString('utf-8'))?.format !== 'tabby-config-roam') return false
+    } catch {
+      return false
+    }
+    try {
+      await this.put(old.body, { ifNoneMatch: '*' })
+    } catch (e) {
+      // Another device copied it first.
+      if (!(e instanceof PreconditionFailed)) throw e
+    }
+    return true
+  }
+
+  private async getObject(name: string, ifNoneMatch?: string): Promise<GetResult> {
+    try {
+      const r = await this.send(new GetObjectCommand({ Bucket: this.config.bucket, Key: this.key(name), IfNoneMatch: ifNoneMatch }))
       return { kind: 'ok', body: Buffer.from(await r.Body!.transformToByteArray()), etag: r.ETag ?? '' }
     } catch (e: any) {
       if (status(e) === 304) return { kind: 'not-modified' }
       if (e.name === 'NoSuchKey' || status(e) === 404) return { kind: 'missing' }
       if (status(e) === 403) {
-        e.message = `Access denied reading ${this.key(DOC)}. The identity needs s3:GetObject on ${this.config.bucket}/${this.prefix}* and s3:ListBucket on ${this.config.bucket} (without ListBucket, S3 answers 403 for a config that does not exist yet).`
+        e.message = `Access denied reading ${this.key(name)}. The identity needs s3:GetObject on ${this.config.bucket}/${this.prefix}* and s3:ListBucket on ${this.config.bucket} (without ListBucket, S3 answers 403 for a config that does not exist yet).`
       }
       throw e
     }
@@ -119,7 +144,7 @@ export class S3Adapter implements RoamStore {
   }
 
   async deleteAll(): Promise<void> {
-    for (const name of [DOC, README, ...LEGACY_V04]) {
+    for (const name of [DOC, LEGACY_DOC, README, ...LEGACY_V04]) {
       await this.send(new DeleteObjectCommand({ Bucket: this.config.bucket, Key: this.key(name) }))
     }
   }

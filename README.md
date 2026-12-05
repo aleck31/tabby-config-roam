@@ -35,8 +35,8 @@ Hotkeys, terminal font, default profile and local shell profiles are kept **per 
 
 ```
 <prefix>/
-├── config.json   ← the roamed config (encrypted when a passphrase is set)
-└── README.txt    ← what this folder is; written once when the cloud config is created
+├── roam-config.json   ← the roamed config (encrypted when a passphrase is set)
+└── README.txt         ← what this folder is; written once when the cloud config is created
 ```
 
 ## Install
@@ -102,7 +102,7 @@ Joining takes the cloud value for every setting both sides have; settings only o
 
 ### Upgrading from 0.4
 
-0.5 stores the cloud config in a new format (`config.json`) and cannot roam alongside 0.4 devices on the same prefix: upgrade every device. The first upgraded device seeds `config.json` from its local config; the others join it. **Clear Cloud Data** also removes the old 0.4 files.
+0.5 stores the cloud config in a new format (`roam-config.json`) and cannot roam alongside 0.4 devices on the same prefix: upgrade every device. The first upgraded device seeds `roam-config.json` from its local config; the others join it. **Clear Cloud Data** also removes the old 0.4 files.
 
 ### Maintenance
 
@@ -112,7 +112,7 @@ Joining takes the cloud value for every setting both sides have; settings only o
 
 ## How It Works
 
-The cloud holds one document, `config.json`. Each device remembers the last state it agreed on with the cloud (per-setting hashes and the object ETag) and reconciles on start, on every local change, on every check and on **Sync Now**:
+The cloud holds one document, `roam-config.json`. Each device remembers the last state it agreed on with the cloud (per-setting hashes and the object ETag) and reconciles on start, on every local change, on every check and on **Sync Now**:
 
 - A setting changed only locally is uploaded; one changed only in the cloud is applied locally (Tabby reloads its config and shows a notice)
 - A setting changed on both sides keeps the cloud value; the log names it
