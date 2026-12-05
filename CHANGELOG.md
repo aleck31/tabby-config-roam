@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- The Encryption section points out when Tabby encrypts the config file on this device but the cloud copy is plaintext
 - Importing settings whose AWS profile is not on this device says so and leaves roaming off until you pick one
 - Settings left at Tabby's defaults (such as the built-in debug hotkeys) no longer upload again after every restart; only values you changed roam
 

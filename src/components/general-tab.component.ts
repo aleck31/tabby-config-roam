@@ -140,13 +140,14 @@ type EncryptionMode = 'local' | 'checking' | 'locked' | 'decide' | 'encrypted' |
       <ng-container [ngSwitch]="encryptionMode()">
         <div *ngSwitchCase="'local'" class="form-group">
           <small *ngIf="hasStoredPassphrase()" class="text-success">🔒 Passphrase saved on this device. The cloud config is encrypted with it once roaming starts.</small>
-          <small *ngIf="!hasStoredPassphrase()" class="text-warning">🔓 No passphrase. Set one before enabling roaming to keep the cloud config encrypted from the first upload.</small>
+          <small *ngIf="!hasStoredPassphrase() && !roam.configEncrypted()" class="text-warning">🔓 No passphrase. Set one before enabling roaming to keep the cloud config encrypted from the first upload.</small>
+          <small *ngIf="!hasStoredPassphrase() && roam.configEncrypted()" class="text-warning">🔓 {{ fileOnlyHint }}</small>
         </div>
         <div *ngSwitchCase="'checking'" class="form-group"><small class="text-muted">Checking the cloud config…</small></div>
         <div *ngSwitchCase="'decide'" class="form-group"><small class="text-warning">Choose Accept or Re-encrypt above first.</small></div>
         <div *ngSwitchCase="'locked'" class="form-group"><small class="text-warning">🔐 The cloud config is encrypted. Enter its passphrase to roam on this device.</small></div>
         <div *ngSwitchCase="'encrypted'" class="form-group"><small class="text-success">🔒 The cloud config is encrypted with your passphrase.</small></div>
-        <div *ngSwitchCase="'plain'" class="form-group"><small class="text-warning">🔓 The cloud config is not encrypted: anyone with access to the storage can read it.</small></div>
+        <div *ngSwitchCase="'plain'" class="form-group"><small class="text-warning">🔓 {{ roam.configEncrypted() ? fileOnlyHint : 'The cloud config is not encrypted: anyone with access to the storage can read it.' }}</small></div>
       </ng-container>
 
       <div class="form-group row" *ngIf="encryptionMode() !== 'checking' && encryptionMode() !== 'decide'">
@@ -190,6 +191,8 @@ export class GeneralTabComponent implements OnDestroy {
   busy = false
   encryptionResult: Result = null
   unencryptedResult: Result = null
+  /** Tabby's "Encrypt config file" covers the local file only. */
+  fileOnlyHint = 'Tabby encrypts only the local file; the cloud copy is plaintext. Set a passphrase to encrypt it.'
   profiles: AwsProfile[] = []
   providers = STORAGE_PROVIDERS
   /** Storage settings being edited; they reach the config only on Apply. */
