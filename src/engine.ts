@@ -64,6 +64,17 @@ function agreedKeys(osDependent: ReadonlySet<string>, base: HashMap | undefined)
   return new Set([...osDependent].filter(k => base?.[k] !== undefined))
 }
 
+/**
+ * The keys to write back to the cloud: the merge result, plus cloud keys this device reads as its own default.
+ * Those may mean something else on another OS or Tabby version, so a push leaves them as they are.
+ */
+function cloudKeys(raw: KeyMap, seen: KeyMap, merged: KeyMap): KeyMap {
+  const out = new Map(raw)
+  for (const k of seen.keys()) if (!merged.has(k)) out.delete(k)
+  for (const [k, v] of merged) out.set(k, v)
+  return out
+}
+
 /** Checks that failed this many times in a row are retried only every BACKOFF_MS. */
 export const BACKOFF_AFTER = 3
 export const BACKOFF_MS = 5 * 60_000
@@ -361,10 +372,9 @@ export class RoamEngine {
     const remoteData = remote?.data ?? {}
     const remoteSlot: Record<string, any> | undefined = remoteData[slot]
     const localPlatform = splitPlatform(local)[0]
-    const remoteKeys = new Map([
-      ...splitPlatform(explode(remoteData, fields, defaults, osDependent))[1],
-      ...remoteSlot ? splitPlatform(explode(remoteSlot, fields, defaults, osDependent))[0] : localPlatform,
-    ])
+    const remoteShared = splitPlatform(explode(remoteData, fields, defaults, osDependent))[1]
+    const remotePlatform = remoteSlot ? splitPlatform(explode(remoteSlot, fields, defaults, osDependent))[0] : localPlatform
+    const remoteKeys = new Map([...remoteShared, ...remotePlatform])
     const remoteHashes = hashAll(remoteKeys)
     const { merged, conflicts } = merge3(base, local, remoteKeys)
     const mergedHashes = hashAll(merged)
@@ -394,9 +404,9 @@ export class RoamEngine {
     if (!remote || toCloud || !sameEncryption(encryption, remote.encryption)) {
       const [mergedPlatform, mergedShared] = splitPlatform(merged)
       const data = { ...remoteData }
-      applyKeys(data, mergedShared, fields, remoteData, localConfig)
+      applyKeys(data, cloudKeys(splitPlatform(explode(remoteData, fields))[1], remoteShared, mergedShared), fields, remoteData, localConfig)
       const slotData = { ...remoteSlot ?? {} }
-      applyKeys(slotData, mergedPlatform, fields, remoteSlot ?? {}, localConfig)
+      applyKeys(slotData, cloudKeys(splitPlatform(explode(remoteSlot ?? {}, fields))[0], remotePlatform, mergedPlatform), fields, remoteSlot ?? {}, localConfig)
       if (remoteSlot || Object.keys(slotData).length) data[slot] = slotData
       let etag: string
       try {

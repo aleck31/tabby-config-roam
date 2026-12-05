@@ -448,6 +448,24 @@ describe('RoamEngine', () => {
     expect(b.engine.status).toBe('synced')
   })
 
+  it('keeps a cloud value that this device only reads as its own default, as with a default changed between Tabby versions', async () => {
+    const store = new MemoryStore()
+    // Same OS, two Tabby versions: the newer one changed the cursor and scroll-up defaults.
+    const older = new Device('older', store, { terminal: { fontSize: 14 }, hotkeys: { paste: ['⌘-V'] } })
+    const newer = new Device('newer', store, { terminal: { fontSize: 14 }, hotkeys: { paste: ['⌘-V'] } })
+    older.defaults = { terminal: { cursor: 'beam' }, hotkeys: { 'scroll-up': ['⌥-PageUp'] } }
+    newer.defaults = { terminal: { cursor: 'block' }, hotkeys: { 'scroll-up': ['⇧-PageUp'] } }
+    await newer.sync(); await older.sync(); await newer.sync()
+    newer.config.terminal.cursor = 'beam'
+    newer.config.hotkeys['scroll-up'] = ['⌥-PageUp']
+    await newer.sync(); await older.sync()
+    older.config.terminal.fontSize = 16
+    older.config.hotkeys.paste = ['⌘-⇧-V']
+    await older.sync(); await newer.sync()
+    expect(newer.config.terminal).toEqual({ fontSize: 16, cursor: 'beam' })
+    expect(newer.config.hotkeys).toEqual({ paste: ['⌘-⇧-V'], 'scroll-up': ['⌥-PageUp'] })
+  })
+
   describe('settings whose Tabby default differs by OS', () => {
     // Tabby's real defaults (tabby-terminal, tabby-core configDefaults.windows.yaml).
     const DEF: Record<string, any> = {
