@@ -509,7 +509,8 @@ export class RoamEngine {
   /** Tabby writes defaults into stored profiles when it reads them (connecting, the profile selector); those are not edits. */
   private cleanProfiles(config: Record<string, any>): Record<string, any> {
     if (!Array.isArray(config.profiles)) return config
-    return { ...config, profiles: config.profiles.map(p => stripDefaults(p, this.host.profileDefaults(p))) }
+    // `type` stays: saved SSH defaults carry `type: ssh`, and Tabby finds a profile's provider by its raw `type` (its editor re-adds it after cleanup).
+    return { ...config, profiles: config.profiles.map(p => stripDefaults(p, { ...this.host.profileDefaults(p), type: undefined })) }
   }
 
   /** Tabby may mix up items that share an id; say so once so the user can re-create one. */

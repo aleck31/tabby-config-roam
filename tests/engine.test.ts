@@ -584,6 +584,29 @@ describe('RoamEngine', () => {
     expect(store.puts).toBe(puts)
   })
 
+  it('keeps a profile\'s type when saved SSH defaults carry it, and restores it where a cloud copy lost it', async () => {
+    const store = new MemoryStore()
+    // Tabby's SSH default settings are saved with `type: ssh`, so the reduced defaults of every SSH profile carry it.
+    const defaults = () => ({ id: '', type: 'ssh', name: '', group: '', icon: '', options: { port: 22 } })
+    const a = new Device('A', store, { profiles: [{ id: 'p1', type: 'ssh', name: 'prod', options: { host: 'h' } }] })
+    const b = new Device('B', store, {}, 'win32')
+    a.profileDefaults = defaults; b.profileDefaults = defaults
+    await a.sync(); await b.sync()
+    expect(b.config.profiles[0].type).toBe('ssh')
+    expect(store.doc().data.profiles[0].type).toBe('ssh')
+
+    // The cloud copy and B's profile without `type`, as 0.5.3 left them; A still has it locally.
+    const doc = store.doc()
+    delete doc.data.profiles[0].type
+    store.body = Buffer.from(JSON.stringify(doc)); store.etag = '"damaged"'
+    delete a.config.profiles[0].type
+    await a.sync(); await b.sync()
+    expect(b.config.profiles[0].type).toBeUndefined()
+    a.config.profiles[0].type = 'ssh'
+    await a.sync(); await b.sync()
+    expect(b.config.profiles[0].type).toBe('ssh')
+  })
+
   it('leaves an unchanged cloud profile as the cloud has it, even where this device reads a value as its default', async () => {
     const store = new MemoryStore()
     const ssh = (port: number) => () => ({ id: '', type: '', name: '', group: '', icon: '', options: { port } })
