@@ -86,6 +86,7 @@ export class MaintenanceTabComponent {
       this.updateResult = { success: true, message: `v${this.latest} installed. Restart Tabby to load it.` }
     } catch (e: any) {
       this.updateResult = { success: false, message: `Update failed: ${e?.message || e}` }
+      this.roam.log(`Plugin update to v${this.latest} failed: ${e?.message || e}`, 'error')
     } finally {
       this.updating = false
     }

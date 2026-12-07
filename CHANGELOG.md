@@ -8,6 +8,7 @@
 - Checks pause while the OS reports no network, and run again as soon as the network or the Tabby window comes back
 - **Clear Log** leaves a "Log cleared" entry, so the log shows when it was cleared
 - Turning a category on or off, or changing the check interval, is logged
+- A failed plugin update from **Maintenance** is logged with its reason
 - The Categories tab says which settings stay on each device instead of listing the default profile and local shell profiles as per operating system
 
 ## v0.5.5 — 2026-12-06
