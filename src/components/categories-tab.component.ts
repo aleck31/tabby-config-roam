@@ -21,7 +21,7 @@ import { FORM_STYLES, SettingsUi } from './shared'
         <small *ngIf="cat.id === 'vault' && !vaultBlocked(cat.id) && roam.view.vaultHeld" class="text-warning d-block" style="margin-left: 1.5rem;">This device has its own vault, different from the cloud one, so it is kept here. To use the cloud vault, turn off this device's vault in Settings → Vault; its secrets will be replaced.</small>
       </div>
       <div class="p-2 mb-2" style="border-radius: 5px; background: rgba(127,127,127,0.12);">
-        <small>Per operating system: <strong>hotkeys</strong>, <strong>terminal font</strong>, <strong>default profile</strong> and <strong>local shell profiles</strong> roam only between devices on the same OS (this device: {{ roam.platformLabel }}).</small>
+        <small>Per operating system: <strong>hotkeys</strong>, the <strong>terminal font</strong> and <strong>SSH agent</strong> settings roam only between devices on the same OS (this device: {{ roam.platformLabel }}). <strong>Local shell and serial profiles</strong>, the <strong>default profile</strong> and saved layouts with those tabs stay on this device.</small>
       </div>
       <div *ngIf="!roam.configEncrypted()" class="p-2 mb-2" style="border-radius: 5px; background: rgba(127,127,127,0.12);">
         <small>Tip: with Vault roaming, add SSH private keys with <strong>Add a private key → Vault</strong> so one entry works on every device; key files on disk have different paths on each machine.</small>

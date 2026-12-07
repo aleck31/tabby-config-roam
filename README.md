@@ -27,7 +27,7 @@ A category turned off on a device stays local there: it is neither taken from no
 
 **Vault** roams as Tabby's encrypted vault, so every device needs the same vault master passphrase. It is unavailable while Tabby's **Encrypt config file** option is on, and a device that already has its own, different vault keeps it instead of taking the cloud one.
 
-Hotkeys and the terminal font are kept **per operating system**: they roam between your Macs, between your Windows machines and between your Linux machines, but a Mac's ⌘ shortcuts never reach Windows.
+Hotkeys, the terminal font and the SSH agent settings are kept **per operating system**: they roam between your Macs, between your Windows machines and between your Linux machines, but a Mac's ⌘ shortcuts never reach Windows.
 
 Local shell and serial profiles, their defaults (global and per group), the default profile for new tabs, saved layouts holding a local shell or serial tab, the X11 display, the WinSCP path and the dock screen stay **on the device** that set them; saved layouts of SSH or Telnet tabs roam everywhere.
 
