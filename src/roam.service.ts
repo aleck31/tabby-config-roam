@@ -84,6 +84,7 @@ export class RoamService {
   private timer: any = null
   private storageFingerprint = ''
   private loggedName = ''
+  private loggedCategories: Record<string, boolean> = {}
   private runningInterval = 0
   private lease: LeaderLease
   private bus: WindowBus
@@ -287,6 +288,7 @@ export class RoamService {
     window.addEventListener('offline', this.onOffline)
     if (!wasRunning) this.log(`Roaming started on “${this.deviceName()}” (v${PLUGIN_VERSION}); checking the cloud every ${this.intervalSeconds()} s`)
     this.loggedName = this.deviceName()
+    this.loggedCategories = this.categoryToggles()
     this.engine.reconcile()
   }
 
@@ -404,16 +406,32 @@ export class RoamService {
       this.loggedName = this.deviceName()
       this.log(`Device name changed to “${this.loggedName}”`)
     }
+    if (this.engine) this.logCategoryChanges()
     if (!this.roam.enabled) {
       if (this.engine) this.halt('Roaming turned off')
     } else if (!this.engine) {
       this.run()
     } else if (this.storageFingerprint !== this.storageFingerprintOf() || this.runningInterval !== this.intervalSeconds()) {
       // Storage changes only arrive applied (Apply, Import), so reconnecting is safe.
+      if (this.runningInterval !== this.intervalSeconds()) this.log(`Checking the cloud every ${this.intervalSeconds()} s`)
       this.run()
     } else {
       this.engine.reconcile()
     }
+  }
+
+  /** The categories switched on in the Categories tab. */
+  private categoryToggles(): Record<string, boolean> {
+    return Object.fromEntries(SYNC_CATEGORIES.map(c => [c.id, !!this.roam.categories[c.id]]))
+  }
+
+  /** Logs each category switched on or off since the last call. */
+  private logCategoryChanges(): void {
+    const now = this.categoryToggles()
+    for (const c of SYNC_CATEGORIES) {
+      if (now[c.id] !== this.loggedCategories[c.id]) this.log(now[c.id] ? `${c.name} turned on: it roams on this device` : `${c.name} turned off: it stays local on this device`)
+    }
+    this.loggedCategories = now
   }
 
   /** Settings that need a new engine when they change. */

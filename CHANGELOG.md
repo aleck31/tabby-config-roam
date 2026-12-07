@@ -7,6 +7,7 @@
 - A lost network shows as Offline, with one plain log line per outage, instead of a red error on every check; failed lookups reported by a credential helper such as aws_signing_helper count too
 - Checks pause while the OS reports no network, and run again as soon as the network or the Tabby window comes back
 - **Clear Log** leaves a "Log cleared" entry, so the log shows when it was cleared
+- Turning a category on or off, or changing the check interval, is logged
 
 ## v0.5.5 — 2026-12-06
 
