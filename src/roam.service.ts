@@ -92,8 +92,11 @@ export class RoamService {
   private published = ''
   private onFocus = (): void => {
     const last = this.engine?.lastCheckedAt?.getTime() ?? 0
-    if (Date.now() - last > MIN_INTERVAL_SECONDS * 1000) this.check()
+    // Coming back to Tabby after sleep is when a network outage most likely ended.
+    if (Date.now() - last > MIN_INTERVAL_SECONDS * 1000) this.check(this.engine?.status === 'offline')
   }
+  private onOnline = (): void => this.check(true)
+  private onOffline = (): void => this.engine?.noNetwork()
 
   constructor(
     private config: ConfigService,
@@ -216,9 +219,12 @@ export class RoamService {
     await this.engine?.reconcile()
   }
 
-  /** A scheduled check, skipped while backing off. */
-  private check(): void {
-    if (this.engine && !this.engine.backingOff()) this.engine.reconcile()
+  /** A scheduled check: skipped while the OS reports no network, and while backing off unless `retry`. */
+  private check(retry = false): void {
+    const e = this.engine
+    if (!e) return
+    if (!navigator.onLine) e.noNetwork()
+    else if (retry || !e.backingOff()) e.reconcile()
   }
 
   unlock(passphrase: string): Promise<void> {
@@ -277,6 +283,8 @@ export class RoamService {
     })
     this.timer = setInterval(() => this.check(), this.intervalSeconds() * 1000)
     window.addEventListener('focus', this.onFocus)
+    window.addEventListener('online', this.onOnline)
+    window.addEventListener('offline', this.onOffline)
     if (!wasRunning) this.log(`Roaming started on “${this.deviceName()}” (v${PLUGIN_VERSION}); checking the cloud every ${this.intervalSeconds()} s`)
     this.loggedName = this.deviceName()
     this.engine.reconcile()
@@ -287,6 +295,8 @@ export class RoamService {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     window.removeEventListener('focus', this.onFocus)
+    window.removeEventListener('online', this.onOnline)
+    window.removeEventListener('offline', this.onOffline)
     this.engine?.stop()
     this.engine = null
   }

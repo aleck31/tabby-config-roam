@@ -103,9 +103,18 @@ interface Remote extends CloudInfo {
 }
 
 const NETWORK_CODES = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN']
+/** The same failures as text: a credential helper such as aws_signing_helper reports them only in its output. */
+const NETWORK_TEXT = new RegExp(`\\b(${NETWORK_CODES.join('|')})\\b|no such host|network is unreachable|connection refused|i/o timeout|could not resolve host|name resolution`, 'i')
 
 function isNetworkError(e: any): boolean {
-  return !e?.$metadata?.httpStatusCode && (NETWORK_CODES.includes(e?.code) || e?.name === 'TimeoutError')
+  if (e?.$metadata?.httpStatusCode) return false
+  return NETWORK_CODES.includes(e?.code) || e?.name === 'TimeoutError' || NETWORK_TEXT.test(String(e?.message ?? ''))
+}
+
+/** A network failure as users read it: the host that could not be reached, not the helper's command line. */
+function offlineMessage(e: any): string {
+  const host = /(?:lookup|ENOTFOUND|EAI_AGAIN)\s+([\w.-]*\w)/.exec(String(e?.message ?? ''))?.[1] ?? e?.hostname
+  return host ? `Can't reach ${host}` : 'Can\'t reach the cloud'
 }
 
 /** Base entries of fields that are not roamed right now, kept so turning a category back on still knows what was agreed. */
@@ -346,16 +355,31 @@ export class RoamEngine {
         this.status = 'idle'
         throw e
       }
-      this.status = e instanceof LockedError ? 'locked' : e instanceof WaitingError ? 'waiting' : e instanceof UnencryptedError ? 'unencrypted' : isNetworkError(e) ? 'offline' : 'error'
-      if (this.status === 'offline' || this.status === 'error') this.failures++
-      this.message = e?.message || String(e)
-      const failure = `${this.status}: ${this.message}`
-      if (failure !== this.lastFailure) this.host.log(this.message, 'error')
-      this.lastFailure = failure
+      const status: RoamStatus = e instanceof LockedError ? 'locked' : e instanceof WaitingError ? 'waiting' : e instanceof UnencryptedError ? 'unencrypted' : isNetworkError(e) ? 'offline' : 'error'
+      if (status === 'offline' || status === 'error') this.failures++
+      this.fail(status, status === 'offline' ? offlineMessage(e) : e?.message || String(e))
       throw e
     } finally {
       this.lastCheckedAt = new Date()
     }
+  }
+
+  /** The OS reports no network: shows Offline without trying the cloud. */
+  noNetwork(): void {
+    if (this.status !== 'syncing') this.fail('offline', 'No network')
+  }
+
+  /** An outage logs one plain line until a check succeeds; the plugin's own failures log in red whenever they change. */
+  private fail(status: RoamStatus, message: string): void {
+    this.status = status
+    this.message = message
+    const failure = `${status}: ${message}`
+    if (status === 'offline') {
+      if (!this.lastFailure.startsWith('offline:')) this.host.log(`Offline: ${message.charAt(0).toLowerCase()}${message.slice(1)}; roaming resumes once the network is back`)
+    } else if (failure !== this.lastFailure) {
+      this.host.log(message, 'error')
+    }
+    this.lastFailure = failure
   }
 
   private async timed(pass: Promise<boolean>): Promise<boolean> {

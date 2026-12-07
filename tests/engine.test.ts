@@ -67,6 +67,7 @@ class Device {
   osDependent: Set<string> = new Set()
   profileDefaults: (p: Record<string, any>) => Record<string, any> = () => ({})
   logs: string[] = []
+  levels: string[] = []
   writable = true
   active = true
   /** Mimics Tabby rewriting the config after a save, e.g. re-creating `profiles: []`. */
@@ -91,7 +92,7 @@ class Device {
       profileDefaults: p => this.profileDefaults(p),
       active: () => this.active,
       localWritable: () => this.writable,
-      log: m => { this.logs.push(m) },
+      log: (m, l) => { this.logs.push(m); this.levels.push(l ?? 'info') },
       notify: () => undefined,
     })
   }
@@ -340,6 +341,25 @@ describe('RoamEngine', () => {
     await a.sync()
     expect(a.engine.status).toBe('synced')
     expect(a.engine.backingOff()).toBe(false)
+  })
+
+  it('shows a credential helper that cannot resolve its endpoint as offline, logged once per outage', async () => {
+    const { store, a } = await converged()
+    const get = store.get.bind(store)
+    // aws_signing_helper's failure reaches the SDK as text only, with no error code.
+    store.get = async () => { throw new Error('Command failed: /bin/aws_signing_helper credential-process --profile-arn arn:aws:rolesanywhere:x\n2026/12/07 07:53:38 operation error RolesAnywhere: CreateSession, request send failed, Post "https://rolesanywhere.ap-southeast-1.amazonaws.com/sessions": dial tcp: lookup rolesanywhere.ap-southeast-1.amazonaws.com: no such host') }
+    const before = a.logs.length
+    await a.sync(); await a.sync()
+    expect(a.engine.status).toBe('offline')
+    expect(a.engine.message).toBe('Can\'t reach rolesanywhere.ap-southeast-1.amazonaws.com')
+    expect(a.logs.slice(before)).toEqual(['Offline: can\'t reach rolesanywhere.ap-southeast-1.amazonaws.com; roaming resumes once the network is back'])
+    expect(a.levels.slice(before)).toEqual(['info'])
+    store.get = get
+    await a.sync()
+    expect(a.engine.status).toBe('synced')
+    store.get = async () => { throw Object.assign(new Error('getaddrinfo ENOTFOUND transit-sync.s3.ap-southeast-1.amazonaws.com'), { code: 'ENOTFOUND' }) }
+    await a.sync()
+    expect(a.logs.at(-1)).toBe('Offline: can\'t reach transit-sync.s3.ap-southeast-1.amazonaws.com; roaming resumes once the network is back')
   })
 
   it('does not count waiting for a passphrase as a failure', async () => {

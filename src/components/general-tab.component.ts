@@ -287,7 +287,7 @@ export class GeneralTabComponent implements OnDestroy {
         return { color: '#3fb950', title: 'In sync', detail: `Last checked ${checked}${change}` }
       }
       case 'offline':
-        return { color: '#e06c70', title: e.pending ? `Offline · ${e.pending} change(s) waiting` : 'Offline', detail: `${e.message} · ${this.retryText()}` }
+        return { color: '#6b7080', title: e.pending ? `Offline · ${e.pending} change(s) waiting` : 'Offline', detail: `${e.message} · ${this.retryText()}` }
       case 'locked':
         return { color: '#e5a34b', title: 'Passphrase needed', detail: e.message }
       case 'waiting':

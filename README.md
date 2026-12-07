@@ -121,7 +121,7 @@ The cloud holds one document, `roam-config.json`. Each device remembers the last
 - A setting changed only locally is uploaded; one changed only in the cloud is applied locally (Tabby reloads its config and shows a notice)
 - A setting changed on both sides keeps the cloud value; the log names it
 - Uploads use `If-Match` on the ETag the merge was based on; if another device wrote first, the merge is redone
-- Offline, changes wait and are uploaded on the next successful check
+- Offline, changes wait and are uploaded on the next successful check; checks pause while the OS reports no network and run again as soon as it is back
 
 ## Security
 
