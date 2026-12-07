@@ -445,7 +445,7 @@ export class RoamService {
   }
 
   clearLog(): void {
-    this.logs = []
     localStorage.removeItem(LOG_KEY)
+    this.log('Log cleared')
   }
 }
