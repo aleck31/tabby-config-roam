@@ -60,13 +60,21 @@ npm install
 npm run build
 ```
 
-2. Copy `package.json` and `dist/` to Tabby's plugin directory:
+2. Install the checkout from Tabby's plugin folder:
 
-| OS | Path |
+| OS | Plugin folder |
 |----|------|
-| Windows | `%APPDATA%\tabby\plugins\node_modules\tabby-config-roam\` |
-| macOS | `~/Library/Application Support/tabby/plugins/node_modules/tabby-config-roam/` |
-| Linux | `~/.config/tabby/plugins/node_modules/tabby-config-roam/` |
+| Windows | `%APPDATA%\tabby\plugins` |
+| macOS | `~/Library/Application Support/tabby/plugins` |
+| Linux | `~/.config/tabby/plugins` |
+
+```bash
+cd "<plugin folder>"
+npm init -y          # only if the folder has no package.json
+npm install /path/to/tabby-config-roam
+```
+
+npm links the checkout instead of copying it, so keep it in place; after a rebuild, restarting Tabby is enough. Like Tabby's own installer, npm removes any plugin that `package.json` in that folder does not list: check it first if you installed plugins with Tabby older than 1.0.235.
 
 3. Restart Tabby.
 
@@ -158,7 +166,6 @@ TABBY_PLUGINS=/path/to/tabby-config-roam tabby --debug
 ## Roadmap
 
 - [ ] Google Drive adapter
-- [ ] Sync history / rollback
 
 ## License
 
