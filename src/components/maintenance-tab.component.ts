@@ -1,7 +1,8 @@
-import { Component } from '@angular/core'
-import { ConfigService, HostAppService, PlatformService } from 'tabby-core'
+import { Component, Inject } from '@angular/core'
+import { BOOTSTRAP_DATA, BootstrapData, ConfigService, HostAppService, PlatformService } from 'tabby-core'
 import { RoamService } from '../roam.service'
 import { listProfiles } from '../aws-profiles'
+import { recordPlugins } from '../plugin-folder'
 import { FORM_STYLES, Result, SettingsUi, compareVersions } from './shared'
 
 declare const PLUGIN_VERSION: string
@@ -67,6 +68,7 @@ export class MaintenanceTabComponent {
     public ui: SettingsUi,
     public platform: PlatformService,
     public hostApp: HostAppService,
+    @Inject(BOOTSTRAP_DATA) private bootstrapData: BootstrapData,
   ) {}
 
   releaseUrl(): string {
@@ -78,13 +80,17 @@ export class MaintenanceTabComponent {
     if (!this.latest) return
     this.updating = true
     this.updateResult = { success: true, message: `Installing v${this.latest}` }
+    let undoRecord = () => {}
     try {
+      undoRecord = recordPlugins(this.bootstrapData.userPluginsPath, 'tabby-config-roam')
       await this.platform.installPlugin('tabby-config-roam', this.latest)
       this.installed = true
       this.config.requestRestart()
       this.roam.log(`Plugin updated to v${this.latest}; restart Tabby to load it`, 'success')
       this.updateResult = { success: true, message: `v${this.latest} installed. Restart Tabby to load it.` }
     } catch (e: any) {
+      // A plugin npm doesn't have would otherwise fail every later install from Tabby too.
+      undoRecord()
       this.updateResult = { success: false, message: `Update failed: ${e?.message || e}` }
       this.roam.log(`Plugin update to v${this.latest} failed: ${e?.message || e}`, 'error')
     } finally {
