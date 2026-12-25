@@ -162,4 +162,6 @@ TABBY_PLUGINS=/path/to/tabby-config-roam tabby --debug
 
 ## License
 
-MIT
+[GNU Affero General Public License v3.0 or later](./LICENSE) (`AGPL-3.0-or-later`), Copyright (c) 2026 iX. Versions up to 0.5.5 were released under MIT.
+
+The bundled AWS SDK and js-yaml keep [their own licenses](./THIRD_PARTY_LICENSES.txt).

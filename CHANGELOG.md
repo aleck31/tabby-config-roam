@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- The license is now AGPL-3.0-or-later; versions up to 0.5.5 stay under MIT
+
 ### Fixed
 
 - A lost network shows as Offline, with one plain log line per outage, instead of a red error on every check; failed lookups reported by a credential helper such as aws_signing_helper count too

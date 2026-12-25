@@ -6,7 +6,7 @@
     "tabby-plugin"
   ],
   "author": "tabby-config-roam",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aleck31/tabby-config-roam.git"
@@ -15,7 +15,9 @@
   "files": [
     "dist",
     "package.json",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.txt"
   ],
   "scripts": {
     "build": "webpack --mode production",

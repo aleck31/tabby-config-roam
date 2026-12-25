@@ -1,0 +1,5 @@
+tabby-config-roam
+SPDX-License-Identifier: AGPL-3.0-or-later
+Copyright (c) 2026 iX
+Source: https://github.com/aleck31/tabby-config-roam
+Bundled libraries keep their own licenses: see THIRD_PARTY_LICENSES.txt
